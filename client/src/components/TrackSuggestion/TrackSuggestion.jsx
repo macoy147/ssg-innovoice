@@ -163,7 +163,7 @@ const TrackSuggestion = ({ isOpen, onClose, initialCode = '' }) => {
                   setTrackingCode(e.target.value.toUpperCase());
                   setError('');
                 }}
-                placeholder="Enter tracking code (e.g. VISI-XXXXX-XXXX)"
+                placeholder="Enter tracking code (e.g. SSG-XXXXXXXX-XXXX)"
                 className={error ? 'error' : ''}
                 autoFocus
               />

@@ -30,16 +30,12 @@ import { handleValidationErrors } from '../middleware/validationMiddleware.js';
 import { verifyAdminPassword, requireDeveloperRole } from '../middleware/adminMiddleware.js';
 import studentAuthService from '../services/studentAuthService.js';
 import notificationEmitter from '../utils/notificationEmitter.js';
+import { allowedOrigins, isOriginAllowed } from '../config/cors.js';
 import logger from '../utils/logger.js';
 
 const router = express.Router();
 const SESSION_NAME = process.env.SESSION_NAME || 'innovoice.sid';
 const IS_PROD = process.env.NODE_ENV === 'production';
-
-// Allowed origins for SSE stream
-const allowedOrigins = process.env.ALLOWED_ORIGINS 
-  ? process.env.ALLOWED_ORIGINS.split(',').map(s => s.trim()) 
-  : ['http://localhost:5173', 'http://localhost:3000', 'http://127.0.0.1:3000', 'http://127.0.0.1:5173'];
 
 // GET /api/admin/live-stream - Server-Sent Events (SSE) stream for real-time notifications
 router.get('/live-stream', (req, res) => {
@@ -63,10 +59,13 @@ router.get('/live-stream', (req, res) => {
     return res.status(401).json({ success: false, message: 'Unauthorized for live stream' });
   }
 
-  // Determine safe origin for CORS (never echo arbitrary origins with credentials)
+  // Determine safe origin for CORS using the shared allowlist/wildcard policy
   const reqOrigin = req.headers.origin;
-  const isOriginAllowed = reqOrigin && allowedOrigins.includes(reqOrigin);
-  const streamOrigin = isOriginAllowed ? reqOrigin : allowedOrigins[0];
+  if (reqOrigin && !isOriginAllowed(reqOrigin)) {
+    logger.warn(`Blocked SSE stream by CORS: origin ${reqOrigin} is not in allowed origins`);
+    return res.status(403).json({ success: false, message: 'Origin not allowed' });
+  }
+  const streamOrigin = reqOrigin || allowedOrigins[0];
 
   // Set SSE headers
   res.writeHead(200, {

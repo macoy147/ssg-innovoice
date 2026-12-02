@@ -168,7 +168,7 @@ const MyReportsModal = ({ isOpen, onClose, onTrackCode }) => {
             <input
               type="text"
               className="code-input"
-              placeholder="Enter tracking code (e.g. VISI-XXXX-XXXX)"
+              placeholder="Enter tracking code (e.g. SSG-XXXXXXXX-XXXX)"
               value={newCodeInput}
               onChange={(e) => setNewCodeInput(e.target.value.toUpperCase())}
             />

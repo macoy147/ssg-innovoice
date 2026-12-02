@@ -135,7 +135,7 @@ const FAQS = [
   },
   {
     q: 'How does the AI Priority analysis work?',
-    a: 'Upon submission, InnoVoice uses Gemini AI to evaluate urgency. Urgent facility repairs or health/safety concerns are automatically flagged so student leaders can take rapid action.'
+    a: 'Upon submission, InnoVoice AI (supporting English, Tagalog, and Bisaya) evaluates urgency and safety risk. Urgent facility repairs or health/safety concerns are automatically flagged so student leaders can take rapid action.'
   }
 ];
 
@@ -202,7 +202,7 @@ const UserGuideModal = ({ isOpen, onClose, onStartSubmitting }) => {
 
   const handleCopyDemoCode = () => {
     if (navigator.clipboard) {
-      navigator.clipboard.writeText('IV-8X4K9');
+      navigator.clipboard.writeText('SSG-M9K3P2A1-8X4K');
     }
     setDemoCopied(true);
     setTimeout(() => setDemoCopied(false), 2000);
@@ -386,13 +386,13 @@ const UserGuideModal = ({ isOpen, onClose, onStartSubmitting }) => {
                         <div className="guidance-item">
                           <div className="item-bullet">1</div>
                           <div>
-                            <strong>Instant AI Priority:</strong> Built-in Gemini AI reviews your suggestion severity and flags urgent safety or facility concerns for immediate attention.
+                            <strong>Instant AI Priority:</strong> Built-in InnoVoice AI reviews your suggestion severity (in English, Tagalog, or Bisaya) and flags urgent safety or facility concerns for immediate attention.
                           </div>
                         </div>
                         <div className="guidance-item">
                           <div className="item-bullet">2</div>
                           <div>
-                            <strong>Save Your Code (e.g. <code>IV-8X4K9</code>):</strong> Copy and save the tracking code from the success screen. You can track it anytime via <em>"Track Code"</em> in the navbar.
+                            <strong>Save Your Code (e.g. <code>SSG-M9K3P2A1-8X4K</code>):</strong> Copy and save the tracking code from the success screen. You can track it anytime via <em>"Track Code"</em> in the navbar.
                           </div>
                         </div>
                         <div className="guidance-item">
@@ -649,7 +649,7 @@ const UserGuideModal = ({ isOpen, onClose, onStartSubmitting }) => {
                               <div className="ai-top">
                                 <span className="ai-tag high">HIGH PRIORITY</span>
                                 <span className="ai-badge-verified">
-                                  <IconCheck size={11} stroke={3} /> Gemini AI Analyzed
+                                  <IconCheck size={11} stroke={3} /> AI Analyzed
                                 </span>
                               </div>
                               <p className="ai-desc">
@@ -662,7 +662,7 @@ const UserGuideModal = ({ isOpen, onClose, onStartSubmitting }) => {
                           <div className="demo-tracking-card">
                             <span className="card-label">Your Unique Tracking Code:</span>
                             <div className="tracking-code-row">
-                              <code className="code-text">IV-8X4K9</code>
+                              <code className="code-text">SSG-M9K3P2A1-8X4K</code>
                               <button 
                                 type="button" 
                                 className="copy-action-btn"

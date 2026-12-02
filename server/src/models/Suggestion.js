@@ -147,7 +147,7 @@ suggestionSchema.index({ isDeleted: 1, isArchived: 1, isAnonymous: 1 });
 // Generate unique tracking code before validation
 suggestionSchema.pre('validate', function(next) {
   if (!this.trackingCode) {
-    const prefix = 'VISI';
+    const prefix = 'SSG';
     const timestamp = Date.now().toString(36).toUpperCase();
     const random = Math.random().toString(36).substring(2, 6).toUpperCase();
     this.trackingCode = `${prefix}-${timestamp}-${random}`;
