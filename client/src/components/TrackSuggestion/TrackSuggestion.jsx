@@ -8,8 +8,7 @@ import {
   IconEye, 
   IconSend, 
   IconBolt, 
-  IconCircleCheck, 
-  IconX,
+  IconCircleCheck,
   IconSchool,
   IconBuildingBank,
   IconUsersGroup,
@@ -17,8 +16,7 @@ import {
   IconPhoto,
   IconX as IconClose,
   IconArchive,
-  IconCircleX,
-  IconInfoCircle
+  IconCircleX
 } from '@tabler/icons-react';
 import axios from 'axios';
 import API_URL from '../../config/api';
@@ -43,10 +41,10 @@ const categoryConfig = {
   general: { label: 'General Improvements', Icon: IconBulb }
 };
 
-const TrackSuggestion = ({ isOpen, onClose, initialCode = '' }) => {
+const TrackSuggestion = ({ isOpen, onClose }) => {
   useBodyScrollLock(isOpen);
 
-  const [trackingCode, setTrackingCode] = useState(initialCode);
+  const [trackingCode, setTrackingCode] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState('');
   const [suggestion, setSuggestion] = useState(null);
@@ -78,17 +76,12 @@ const TrackSuggestion = ({ isOpen, onClose, initialCode = '' }) => {
   }, []);
 
   useEffect(() => {
-    if (isOpen) {
-      if (initialCode) {
-        setTrackingCode(initialCode);
-        fetchSuggestion(initialCode);
-      }
-    } else {
+    if (!isOpen) {
       setTrackingCode('');
       setError('');
       setSuggestion(null);
     }
-  }, [isOpen, initialCode, fetchSuggestion]);
+  }, [isOpen]);
 
   const handleTrack = async (e) => {
     e.preventDefault();
@@ -145,8 +138,8 @@ const TrackSuggestion = ({ isOpen, onClose, initialCode = '' }) => {
                 <IconSearch size={20} />
               </div>
               <div className="header-text">
-                <h2>Track Suggestion</h2>
-                <p>Enter your tracking code to view status and timeline updates</p>
+                <h2>Track Code</h2>
+                <p>Enter your SSG tracking code to view live status and timeline updates</p>
               </div>
               <button className="close-btn" onClick={handleClose} aria-label="Close">
                 <IconClose size={18} />

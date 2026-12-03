@@ -41,7 +41,7 @@ const OnboardingTour = ({ isOpen, onClose, isLoggedIn = false, currentFormStep =
       icon: IconSparkles,
       eyebrow: 'Welcome to SSG InnoVoice',
       title: 'Speak ideas. Track campus action.',
-      body: 'This is the official CTU Daanbantayan student feedback desk. Report campus maintenance, academic concerns, or improvement ideas — in English, Tagalog, or Bisaya.',
+      body: 'This is the official CTU Daanbantayan student suggestion portal. Report campus maintenance, academic concerns, or improvement ideas — in English, Tagalog, or Bisaya.',
       highlights: [
         '100% Anonymous option',
         'Unique SSG tracking code',
@@ -55,7 +55,7 @@ const OnboardingTour = ({ isOpen, onClose, isLoggedIn = false, currentFormStep =
       icon: IconCategory,
       eyebrow: '3 Quick Steps to Submit',
       title: 'Pick a category, describe, and submit',
-      body: 'Choose the campus area that best fits your concern, add clear details with an optional photo (up to 2MB), then decide whether to stay 100% anonymous or include your details.',
+      body: 'Choose the campus area that best fits your concern, add clear and constructive details (one concern per submission, optional photo up to 2MB), then decide whether to stay 100% anonymous or include your details.',
       ctaLabel: 'Next'
     },
     {

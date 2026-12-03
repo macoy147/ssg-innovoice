@@ -26,6 +26,7 @@ import {
 } from '@tabler/icons-react';
 import { useStudentAuth } from '../../context/StudentAuthContext';
 import { useBodyScrollLock } from '../../utils/scrollLock';
+import ReportTimelineModal from './ReportTimelineModal';
 import './MyReportsModal.scss';
 
 const statusConfig = {
@@ -47,7 +48,9 @@ const categoryConfig = {
   general: { label: 'General Improvements', Icon: IconBulb }
 };
 
-const MyReportsModal = ({ isOpen, onClose, onTrackCode }) => {
+const PRIVACY_BANNER_STORAGE_KEY = 'innovoice_myreports_privacy_dismissed';
+
+const MyReportsModal = ({ isOpen, onClose }) => {
   useBodyScrollLock(isOpen);
 
   const { 
@@ -66,11 +69,31 @@ const MyReportsModal = ({ isOpen, onClose, onTrackCode }) => {
   const [copiedCode, setCopiedCode] = useState(null);
   const [reportToDelete, setReportToDelete] = useState(null);
   const [isRemoving, setIsRemoving] = useState(false);
+  const [selectedReportForTimeline, setSelectedReportForTimeline] = useState(null);
+  const [isPrivacyBannerVisible, setIsPrivacyBannerVisible] = useState(() => {
+    try {
+      return localStorage.getItem(PRIVACY_BANNER_STORAGE_KEY) !== 'true';
+    } catch {
+      return true;
+    }
+  });
 
-  // Always fetch latest reports from backend when modal is opened
+  const handleDismissPrivacyBanner = () => {
+    setIsPrivacyBannerVisible(false);
+    try {
+      localStorage.setItem(PRIVACY_BANNER_STORAGE_KEY, 'true');
+    } catch {
+      // ignore storage errors
+    }
+  };
+
+  // Always fetch latest reports from backend when modal is opened, reset sub-modals on close
   useEffect(() => {
     if (isOpen) {
       fetchMyReports();
+    } else {
+      setSelectedReportForTimeline(null);
+      setReportToDelete(null);
     }
   }, [isOpen, fetchMyReports]);
 
@@ -120,9 +143,10 @@ const MyReportsModal = ({ isOpen, onClose, onTrackCode }) => {
   });
 
   return (
-    <AnimatePresence>
-      <motion.div
-        className="my-reports-overlay"
+    <>
+      <AnimatePresence>
+        <motion.div
+          className="my-reports-overlay"
         initial={{ opacity: 0 }}
         animate={{ opacity: 1 }}
         exit={{ opacity: 0 }}
@@ -154,14 +178,33 @@ const MyReportsModal = ({ isOpen, onClose, onTrackCode }) => {
             </button>
           </div>
 
-          {/* Privacy Banner */}
-          <div className="privacy-banner">
-            <IconShieldCheck size={20} className="privacy-shield" />
-            <div>
-              <strong>100% Zero-Knowledge Anonymity:</strong>
-              <p>Reports submitted with "Anonymous" checked have no link to your name or Google account in SSG admin dashboards.</p>
-            </div>
-          </div>
+          {/* Privacy Banner (Dismissible & persisted) */}
+          <AnimatePresence initial={false}>
+            {isPrivacyBannerVisible && (
+              <motion.div
+                className="privacy-banner"
+                initial={{ opacity: 0, height: 0 }}
+                animate={{ opacity: 1, height: 'auto' }}
+                exit={{ opacity: 0, height: 0, paddingTop: 0, paddingBottom: 0, borderBottomWidth: 0 }}
+                transition={{ duration: 0.2, ease: 'easeOut' }}
+              >
+                <IconShieldCheck size={20} className="privacy-shield" />
+                <div className="privacy-banner-content">
+                  <strong>100% Zero-Knowledge Anonymity:</strong>
+                  <p>Reports submitted with "Anonymous" checked have no link to your name or Google account in SSG admin dashboards.</p>
+                </div>
+                <button
+                  type="button"
+                  className="privacy-dismiss-btn"
+                  onClick={handleDismissPrivacyBanner}
+                  aria-label="Dismiss privacy notice"
+                  title="Dismiss privacy notice"
+                >
+                  <IconX size={15} />
+                </button>
+              </motion.div>
+            )}
+          </AnimatePresence>
 
           {/* Add Code Bar */}
           <form className="add-code-bar" onSubmit={handleAddCodeSubmit}>
@@ -315,10 +358,7 @@ const MyReportsModal = ({ isOpen, onClose, onTrackCode }) => {
                         <button
                           type="button"
                           className="track-live-btn"
-                          onClick={() => {
-                            onClose();
-                            onTrackCode(report.trackingCode);
-                          }}
+                          onClick={() => setSelectedReportForTimeline(report)}
                         >
                           <IconHistory size={15} style={{ marginRight: '4px', verticalAlign: 'text-bottom' }} />
                           <span>View Status Timeline</span>
@@ -416,7 +456,14 @@ const MyReportsModal = ({ isOpen, onClose, onTrackCode }) => {
           </AnimatePresence>
         </motion.div>
       </motion.div>
-    </AnimatePresence>
+      </AnimatePresence>
+
+      {/* Dedicated Status Timeline Modal (closing returns directly to My Saved Reports) */}
+      <ReportTimelineModal
+        report={selectedReportForTimeline}
+        onClose={() => setSelectedReportForTimeline(null)}
+      />
+    </>
   );
 };
 

@@ -46,6 +46,22 @@
     align-items: center;
     gap: 0.65rem;
     flex-shrink: 0;
+    background: transparent;
+    border: none;
+    padding: 0;
+    text-align: left;
+    cursor: pointer;
+    transition: opacity 0.16s ease;
+
+    &:hover {
+      opacity: 0.9;
+    }
+
+    &:focus-visible {
+      outline: 2px solid #9F1239;
+      outline-offset: 4px;
+      border-radius: 8px;
+    }
 
     @media (max-width: 480px) {
       gap: 0.45rem;

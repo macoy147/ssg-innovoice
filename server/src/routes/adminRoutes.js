@@ -27,8 +27,10 @@ import {
   activityLogQueryValidator 
 } from '../validators/admin.validator.js';
 import { handleValidationErrors } from '../middleware/validationMiddleware.js';
-import { verifyAdminPassword, requireDeveloperRole } from '../middleware/adminMiddleware.js';
+import { verifyAdminIdentity, verifyAdminPassword, requireDeveloperRole } from '../middleware/adminMiddleware.js';
 import studentAuthService from '../services/studentAuthService.js';
+import twoFactorService from '../services/twoFactorService.js';
+import { maskEmail } from '../utils/totp.js';
 import notificationEmitter from '../utils/notificationEmitter.js';
 import { allowedOrigins, isOriginAllowed } from '../config/cors.js';
 import logger from '../utils/logger.js';
@@ -38,25 +40,38 @@ const SESSION_NAME = process.env.SESSION_NAME || 'innovoice.sid';
 const IS_PROD = process.env.NODE_ENV === 'production';
 
 // GET /api/admin/live-stream - Server-Sent Events (SSE) stream for real-time notifications
-router.get('/live-stream', (req, res) => {
+router.get('/live-stream', async (req, res) => {
   // Check authorization exclusively through session or verified Google Bearer token
   let isAuthorized = false;
+  let adminEmail = null;
 
   if (req.session?.admin) {
     isAuthorized = true;
+    adminEmail = req.session.admin.email || null;
   } else {
     const token = req.query.token || (req.headers.authorization?.startsWith('Bearer ') ? req.headers.authorization.split(' ')[1] : null);
     if (token) {
       const decoded = studentAuthService.verifyStudentToken(token);
       if (decoded?.email) {
         const info = adminService.getAdminByEmail(decoded.email);
-        if (info) isAuthorized = true;
+        if (info) {
+          isAuthorized = true;
+          adminEmail = decoded.email;
+        }
       }
     }
   }
 
   if (!isAuthorized) {
     return res.status(401).json({ success: false, message: 'Unauthorized for live stream' });
+  }
+
+  // Enforce 2FA on live-stream when enabled
+  if (adminEmail) {
+    const security = await twoFactorService.findSecurity(adminEmail);
+    if (security?.twoFactorEnabled && !twoFactorService.isRequest2faVerified(req, security)) {
+      return res.status(403).json({ success: false, code: 'TWO_FACTOR_REQUIRED', message: 'Two-factor authentication required' });
+    }
   }
 
   // Determine safe origin for CORS using the shared allowlist/wildcard policy
@@ -110,19 +125,40 @@ router.post('/verify', (req, res) => {
   });
 });
 
-// GET /api/admin/me - Validate session and return admin info
-router.get('/me', verifyAdminPassword, async (req, res) => {
-  const responseDto = new AdminVerifyResponseDTO(req.adminInfo);
-  res.json({ success: true, admin: responseDto });
+// GET /api/admin/me - Validate session and return admin info + 2FA state
+router.get('/me', verifyAdminIdentity, async (req, res) => {
+  try {
+    const responseDto = new AdminVerifyResponseDTO(req.adminInfo);
+    const email = req.adminInfo?.email;
+    const security = email ? await twoFactorService.findSecurity(email) : null;
+    const twoFactorEnabled = Boolean(security?.twoFactorEnabled);
+    const isVerified = twoFactorEnabled
+      ? twoFactorService.isRequest2faVerified(req, security)
+      : true;
+
+    res.json({
+      success: true,
+      admin: responseDto,
+      requires2FA: twoFactorEnabled && !isVerified,
+      twoFactorEnabled,
+      twoFactorMethod: security?.twoFactorMethod || null,
+      emailMasked: email ? maskEmail(email) : null,
+      preferences: security?.preferences || { soundEnabled: true, darkMode: false }
+    });
+  } catch (error) {
+    logger.error('Error in /api/admin/me', { error: error.message });
+    res.status(500).json({ success: false, message: 'Failed to load admin session' });
+  }
 });
 
 // POST /api/admin/logout - Log logout activity
-router.post('/logout', verifyAdminPassword, async (req, res) => {
+router.post('/logout', verifyAdminIdentity, async (req, res) => {
   try {
     adminService.setAdminOffline(req.adminInfo.label);
     await adminService.logActivity(req, 'logout', {});
 
     if (req.session) {
+      delete req.session.admin2faVerifiedEmail;
       req.session.destroy(() => {
         res.clearCookie(SESSION_NAME, { sameSite: IS_PROD ? 'none' : 'lax', secure: IS_PROD });
         res.json({ success: true, message: 'Logged out successfully' });
@@ -905,5 +941,291 @@ router.delete(
     }
   }
 );
+
+// ==========================================
+// ADMIN SETTINGS & TWO-FACTOR AUTH (2FA) ROUTES
+// ==========================================
+
+// GET /api/admin/settings - Fetch officer preferences, 2FA status, and trusted devices
+router.get('/settings', verifyAdminPassword, async (req, res) => {
+  try {
+    const email = req.adminInfo?.email;
+    if (!email) {
+      return res.status(400).json({ success: false, message: 'Officer email not found on session' });
+    }
+    const status = await twoFactorService.getStatus(email, req);
+    res.json({ success: true, data: status });
+  } catch (error) {
+    logger.error('Error fetching admin settings', { error: error.message });
+    res.status(500).json({ success: false, message: 'Failed to load admin settings' });
+  }
+});
+
+// PUT /api/admin/settings/preferences - Save Sound & Appearance preferences
+router.put('/settings/preferences', verifyAdminPassword, async (req, res) => {
+  try {
+    const email = req.adminInfo?.email;
+    if (!email) {
+      return res.status(400).json({ success: false, message: 'Officer email not found on session' });
+    }
+    const { soundEnabled, darkMode } = req.body || {};
+    const preferences = await twoFactorService.updatePreferences(email, { soundEnabled, darkMode });
+    res.json({ success: true, data: preferences });
+  } catch (error) {
+    logger.error('Error updating admin preferences', { error: error.message });
+    res.status(500).json({ success: false, message: 'Failed to save preferences' });
+  }
+});
+
+// POST /api/admin/2fa/totp/setup - Start Google Authenticator setup (returns QR + manual secret)
+router.post('/2fa/totp/setup', verifyAdminPassword, async (req, res) => {
+  try {
+    const email = req.adminInfo?.email;
+    if (!email) {
+      return res.status(400).json({ success: false, message: 'Officer email is required for 2FA setup' });
+    }
+    const setupData = await twoFactorService.startTotpSetup(email);
+    res.json({ success: true, data: setupData });
+  } catch (error) {
+    logger.error('Error starting TOTP setup', { error: error.message });
+    res.status(500).json({ success: false, message: 'Failed to generate authenticator QR code' });
+  }
+});
+
+// POST /api/admin/2fa/totp/verify-setup - Verify first 6-digit code & activate Google Authenticator 2FA
+router.post('/2fa/totp/verify-setup', verifyAdminPassword, async (req, res) => {
+  try {
+    const email = req.adminInfo?.email;
+    const { code } = req.body || {};
+    if (!code) {
+      return res.status(400).json({ success: false, message: 'Enter the 6-digit code from your authenticator app' });
+    }
+
+    const result = await twoFactorService.confirmTotpSetup(email, code, req);
+    if (!result.success) {
+      return res.status(400).json(result);
+    }
+
+    await adminService.logActivity(req, '2fa_enabled', { details: { method: 'totp' } });
+    res.json({
+      success: true,
+      message: 'Google Authenticator 2FA enabled successfully',
+      data: {
+        method: result.method,
+        backupCodes: result.backupCodes,
+        twoFactorToken: result.twoFactorToken
+      }
+    });
+  } catch (error) {
+    logger.error('Error verifying TOTP setup', { error: error.message });
+    res.status(500).json({ success: false, message: 'Failed to verify authenticator setup' });
+  }
+});
+
+// POST /api/admin/2fa/email/send-setup-otp - Send 6-digit setup OTP to officer's Gmail
+router.post('/2fa/email/send-setup-otp', verifyAdminPassword, async (req, res) => {
+  try {
+    const email = req.adminInfo?.email;
+    const officerName = req.adminInfo?.name || req.adminInfo?.label;
+    const result = await twoFactorService.sendEmailOtp(email, officerName, 'setup');
+    if (!result.success) {
+      const status = result.code === 'COOLDOWN' ? 429 : (result.code === 'SMTP_NOT_CONFIGURED' ? 503 : 400);
+      return res.status(status).json(result);
+    }
+    res.json({
+      success: true,
+      message: `Verification code sent to ${result.emailMasked}`,
+      data: result
+    });
+  } catch (error) {
+    logger.error('Error sending Gmail setup OTP', { error: error.message });
+    res.status(500).json({ success: false, message: 'Failed to send Gmail verification code' });
+  }
+});
+
+// POST /api/admin/2fa/email/verify-setup - Verify Gmail OTP & activate Email OTP 2FA
+router.post('/2fa/email/verify-setup', verifyAdminPassword, async (req, res) => {
+  try {
+    const email = req.adminInfo?.email;
+    const { code } = req.body || {};
+    if (!code) {
+      return res.status(400).json({ success: false, message: 'Enter the 6-digit code sent to your Gmail' });
+    }
+
+    const result = await twoFactorService.confirmEmailOtpSetup(email, code, req);
+    if (!result.success) {
+      return res.status(400).json(result);
+    }
+
+    await adminService.logActivity(req, '2fa_enabled', { details: { method: 'email_otp' } });
+    res.json({
+      success: true,
+      message: 'Gmail OTP 2FA enabled successfully',
+      data: {
+        method: result.method,
+        backupCodes: result.backupCodes,
+        twoFactorToken: result.twoFactorToken
+      }
+    });
+  } catch (error) {
+    logger.error('Error verifying Gmail OTP setup', { error: error.message });
+    res.status(500).json({ success: false, message: 'Failed to verify Gmail OTP setup' });
+  }
+});
+
+// POST /api/admin/2fa/send-otp - Send Gmail OTP for login challenge, disable, or regenerate
+router.post('/2fa/send-otp', verifyAdminIdentity, async (req, res) => {
+  try {
+    const email = req.adminInfo?.email;
+    const officerName = req.adminInfo?.name || req.adminInfo?.label;
+    const allowedPurposes = ['login', 'disable', 'regenerate'];
+    const purpose = allowedPurposes.includes(req.body?.purpose) ? req.body.purpose : 'login';
+
+    const security = await twoFactorService.findSecurity(email);
+    if (!security?.twoFactorEnabled || security.twoFactorMethod !== 'email_otp') {
+      return res.status(400).json({
+        success: false,
+        message: 'Gmail OTP is not the active 2FA method on this account'
+      });
+    }
+
+    const result = await twoFactorService.sendEmailOtp(email, officerName, purpose);
+    if (!result.success) {
+      const status = result.code === 'COOLDOWN' ? 429 : (result.code === 'SMTP_NOT_CONFIGURED' ? 503 : 400);
+      return res.status(status).json(result);
+    }
+
+    res.json({
+      success: true,
+      message: `6-digit security code sent to ${result.emailMasked}`,
+      data: result
+    });
+  } catch (error) {
+    logger.error('Error sending admin 2FA OTP', { error: error.message });
+    res.status(500).json({ success: false, message: 'Failed to send verification code' });
+  }
+});
+
+// POST /api/admin/2fa/verify - Complete sign-in 2FA challenge (+ optional 7-day device trust)
+router.post('/2fa/verify', verifyAdminIdentity, async (req, res) => {
+  try {
+    const email = req.adminInfo?.email;
+    const { code, trustDevice = false } = req.body || {};
+    if (!code) {
+      return res.status(400).json({ success: false, message: 'Enter your 6-digit verification code or backup code' });
+    }
+
+    const result = await twoFactorService.verifyChallenge(
+      email,
+      {
+        code,
+        trustDevice: Boolean(trustDevice),
+        userAgent: req.headers['user-agent'] || ''
+      },
+      req
+    );
+
+    if (!result.success) {
+      return res.status(401).json(result);
+    }
+
+    await adminService.logActivity(req, '2fa_verified', {
+      details: {
+        trustDevice: Boolean(trustDevice),
+        usedBackupCode: Boolean(result.usedBackupCode)
+      }
+    });
+
+    res.json({
+      success: true,
+      message: result.usedBackupCode
+        ? `Verified using a recovery backup code (${result.backupCodesRemaining} remaining)`
+        : 'Two-factor verification successful',
+      data: {
+        twoFactorToken: result.twoFactorToken,
+        trustedDeviceToken: result.trustedDeviceToken,
+        usedBackupCode: result.usedBackupCode,
+        backupCodesRemaining: result.backupCodesRemaining
+      }
+    });
+  } catch (error) {
+    logger.error('Error verifying 2FA challenge', { error: error.message });
+    res.status(500).json({ success: false, message: 'Failed to verify two-factor code' });
+  }
+});
+
+// POST /api/admin/2fa/backup-codes/regenerate - Replace recovery backup codes
+router.post('/2fa/backup-codes/regenerate', verifyAdminPassword, async (req, res) => {
+  try {
+    const email = req.adminInfo?.email;
+    const { code } = req.body || {};
+    if (!code) {
+      return res.status(400).json({ success: false, message: 'Enter a valid verification code to regenerate backup codes' });
+    }
+
+    const result = await twoFactorService.regenerateBackupCodes(email, code);
+    if (!result.success) {
+      return res.status(400).json(result);
+    }
+
+    res.json({
+      success: true,
+      message: 'Generated 8 new recovery backup codes',
+      data: { backupCodes: result.backupCodes }
+    });
+  } catch (error) {
+    logger.error('Error regenerating backup codes', { error: error.message });
+    res.status(500).json({ success: false, message: 'Failed to regenerate backup codes' });
+  }
+});
+
+// POST /api/admin/2fa/disable - Disable 2FA (requires live code or backup code)
+router.post('/2fa/disable', verifyAdminPassword, async (req, res) => {
+  try {
+    const email = req.adminInfo?.email;
+    const { code } = req.body || {};
+    if (!code) {
+      return res.status(400).json({ success: false, message: 'Enter your current 2FA code or a backup code to disable 2FA' });
+    }
+
+    const result = await twoFactorService.disableTwoFactor(email, code, req);
+    if (!result.success) {
+      return res.status(400).json(result);
+    }
+
+    await adminService.logActivity(req, '2fa_disabled', {});
+    res.json({
+      success: true,
+      message: 'Two-factor authentication has been disabled'
+    });
+  } catch (error) {
+    logger.error('Error disabling 2FA', { error: error.message });
+    res.status(500).json({ success: false, message: 'Failed to disable two-factor authentication' });
+  }
+});
+
+// DELETE /api/admin/2fa/trusted-devices/:deviceId? - Revoke one or all trusted devices
+router.delete('/2fa/trusted-devices/:deviceId?', verifyAdminPassword, async (req, res) => {
+  try {
+    const email = req.adminInfo?.email;
+    const deviceId = req.params.deviceId || null;
+    const result = await twoFactorService.revokeTrustedDevices(email, deviceId);
+
+    await adminService.logActivity(req, '2fa_devices_revoked', {
+      details: { deviceId: deviceId || 'all', revokedCount: result.revokedCount }
+    });
+
+    res.json({
+      success: true,
+      message: deviceId
+        ? 'Trusted device removed'
+        : `Revoked ${result.revokedCount} trusted device${result.revokedCount === 1 ? '' : 's'}`,
+      data: result
+    });
+  } catch (error) {
+    logger.error('Error revoking trusted devices', { error: error.message });
+    res.status(500).json({ success: false, message: 'Failed to revoke trusted devices' });
+  }
+});
 
 export default router;

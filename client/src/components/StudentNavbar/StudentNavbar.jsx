@@ -5,7 +5,6 @@ import { motion, AnimatePresence } from 'framer-motion';
 import {
   IconSearch,
   IconQrcode,
-  IconInfoCircle,
   IconHelpCircle,
   IconFileText,
   IconLayoutDashboard,
@@ -15,11 +14,12 @@ import {
 import { useStudentAuth } from '../../context/StudentAuthContext';
 import './StudentNavbar.scss';
 
-const StudentNavbar = ({ onOpenTrack, onOpenQR, onOpenAbout, onOpenGuide }) => {
+const StudentNavbar = ({ onOpenTrack, onOpenQR, onOpenGuide }) => {
   const navigate = useNavigate();
   const {
     student,
     savedReports,
+    hasUnseenReportActivity,
     setIsMyReportsOpen,
     loginWithGoogle,
     logout
@@ -78,8 +78,14 @@ const StudentNavbar = ({ onOpenTrack, onOpenQR, onOpenAbout, onOpenGuide }) => {
   return (
     <header className="student-navbar">
       <div className="navbar-container">
-        {/* Brand / Dual Logo Emblems */}
-        <div className="navbar-brand">
+        {/* Brand / Dual Logo Emblems (click to return to Landing Page) */}
+        <button
+          type="button"
+          className="navbar-brand"
+          onClick={() => navigate('/')}
+          title="Back to SSG InnoVoice Home"
+          aria-label="Back to SSG InnoVoice Home"
+        >
           <div className="brand-logos">
             <img src="/ctu_logo.jpg" alt="CTU Logo" className="brand-logo-img ctu" />
             <img src="/ssg-logo.png" alt="SSG Logo" className="brand-logo-img ssg" />
@@ -88,7 +94,7 @@ const StudentNavbar = ({ onOpenTrack, onOpenQR, onOpenAbout, onOpenGuide }) => {
             <h1 className="brand-title">SSG InnoVoice</h1>
             <span className="brand-tagline">Speak Ideas. Spark Change.</span>
           </div>
-        </div>
+        </button>
 
         {/* Center Zone: Uniform Navigation Links */}
         <nav className="nav-links" aria-label="Primary actions">
@@ -127,17 +133,6 @@ const StudentNavbar = ({ onOpenTrack, onOpenQR, onOpenAbout, onOpenGuide }) => {
             <IconHelpCircle size={16} className="btn-icon-svg" />
             <span className="btn-text">Guide</span>
           </button>
-
-          {/* About Modal */}
-          <button
-            type="button"
-            className="nav-btn"
-            onClick={onOpenAbout}
-            title="About InnoVoice"
-          >
-            <IconInfoCircle size={16} className="btn-icon-svg" />
-            <span className="btn-text">About</span>
-          </button>
         </nav>
 
         {/* Right Zone: Account / Google Sign-In */}
@@ -166,7 +161,7 @@ const StudentNavbar = ({ onOpenTrack, onOpenQR, onOpenAbout, onOpenGuide }) => {
                       {(student.name || student.email || 'S').charAt(0).toUpperCase()}
                     </span>
                   )}
-                  {savedReports.length > 0 && (
+                  {hasUnseenReportActivity && (
                     <span className="account-activity-dot" aria-hidden="true" />
                   )}
                 </span>

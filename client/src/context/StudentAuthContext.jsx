@@ -1,10 +1,17 @@
-import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback, useMemo } from 'react';
 import axios from 'axios';
 import API_URL from '../config/api';
 
 const StudentAuthContext = createContext(null);
 const TOKEN_STORAGE_KEY = 'innovoice_student_jwt_token';
 const USER_STORAGE_KEY = 'innovoice_student_profile';
+const SEEN_REPORTS_KEY_PREFIX = 'innovoice_seen_reports_sig_';
+
+const buildReportsSignature = (reports = []) =>
+  reports
+    .map((r) => `${r.trackingCode || ''}:${r.status || ''}:${r.updatedAt || ''}`)
+    .sort()
+    .join('|');
 
 export const StudentAuthProvider = ({ children }) => {
   // Initialize student from localStorage so state persists immediately across refreshes
@@ -21,6 +28,59 @@ export const StudentAuthProvider = ({ children }) => {
   const [savedReports, setSavedReports] = useState([]);
   const [isReportsLoading, setIsReportsLoading] = useState(false);
   const [isMyReportsOpen, setIsMyReportsOpen] = useState(false);
+
+  const studentSeenKey = useMemo(() => {
+    const id = student?.email || student?._id;
+    return id ? `${SEEN_REPORTS_KEY_PREFIX}${String(id).toLowerCase()}` : null;
+  }, [student?.email, student?._id]);
+
+  const [seenReportsSignature, setSeenReportsSignature] = useState('');
+
+  // Load persisted "seen" signature when student changes
+  useEffect(() => {
+    if (!studentSeenKey) {
+      setSeenReportsSignature('');
+      return;
+    }
+    try {
+      setSeenReportsSignature(localStorage.getItem(studentSeenKey) || '');
+    } catch {
+      setSeenReportsSignature('');
+    }
+  }, [studentSeenKey]);
+
+  const currentReportsSignature = useMemo(
+    () => buildReportsSignature(savedReports),
+    [savedReports]
+  );
+
+  const markReportsAsSeen = useCallback(
+    (sigOverride) => {
+      if (!studentSeenKey) return;
+      const sigToStore = typeof sigOverride === 'string' ? sigOverride : currentReportsSignature;
+      setSeenReportsSignature(sigToStore);
+      try {
+        localStorage.setItem(studentSeenKey, sigToStore);
+      } catch {
+        // ignore storage errors
+      }
+    },
+    [studentSeenKey, currentReportsSignature]
+  );
+
+  // Automatically mark reports as seen whenever the user views My Saved Reports
+  useEffect(() => {
+    if (isMyReportsOpen && studentSeenKey) {
+      markReportsAsSeen(currentReportsSignature);
+    }
+  }, [isMyReportsOpen, studentSeenKey, currentReportsSignature, markReportsAsSeen]);
+
+  const hasUnseenReportActivity = Boolean(
+    student &&
+      savedReports.length > 0 &&
+      currentReportsSignature &&
+      currentReportsSignature !== seenReportsSignature
+  );
 
   // Helper to retrieve auth header
   const getAuthHeaders = () => {
@@ -198,6 +258,8 @@ export const StudentAuthProvider = ({ children }) => {
         isReportsLoading,
         isMyReportsOpen,
         setIsMyReportsOpen,
+        hasUnseenReportActivity,
+        markReportsAsSeen,
         loginWithGoogle,
         logout,
         fetchMyReports,

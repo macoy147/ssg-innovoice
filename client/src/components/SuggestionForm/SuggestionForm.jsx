@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import { useLocation } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import axios from 'axios';
 import {
@@ -22,11 +23,7 @@ import {
   IconQrcode,
   IconArrowRight,
   IconArrowLeft,
-  IconTarget,
-  IconScale,
-  IconUsers,
-  IconActivity,
-  IconAlertTriangle
+  IconActivity
 } from '@tabler/icons-react';
 import './SuggestionForm.scss';
 import TrackSuggestion from '../TrackSuggestion/TrackSuggestion';
@@ -147,6 +144,7 @@ const Toast = ({ message, type, onClose, duration = 3500 }) => {
 };
 
 const SuggestionForm = () => {
+  const location = useLocation();
   const { student, isMyReportsOpen, setIsMyReportsOpen, fetchMyReports } = useStudentAuth();
   const [step, setStep] = useState(1);
   const [isAnonymous, setIsAnonymous] = useState(true);
@@ -162,13 +160,11 @@ const SuggestionForm = () => {
     setTimeout(() => setIsShaking(false), 320);
   };
   const [isTrackModalOpen, setIsTrackModalOpen] = useState(false);
-  const [activeTrackCode, setActiveTrackCode] = useState('');
-  const [isAboutModalOpen, setIsAboutModalOpen] = useState(false);
   const [isQRModalOpen, setIsQRModalOpen] = useState(false);
   const [isGuideModalOpen, setIsGuideModalOpen] = useState(false);
 
   // Lock background scrolling whenever any user-side modal is active (OnboardingTour manages its own lock)
-  useBodyScrollLock(Boolean(isTrackModalOpen || isQRModalOpen || isAboutModalOpen || isMyReportsOpen));
+  useBodyScrollLock(Boolean(isTrackModalOpen || isQRModalOpen || isMyReportsOpen));
 
   // Auto-launch first-time interactive onboarding overlay once per browser
   useEffect(() => {
@@ -187,19 +183,23 @@ const SuggestionForm = () => {
   const [imageFile, setImageFile] = useState(null);
   const [imagePreview, setImagePreview] = useState(null);
   const [isDragging, setIsDragging] = useState(false);
-  const [formData, setFormData] = useState({
-    category: '',
-    title: '',
-    content: '',
-    submitter: {
-      name: '',
-      studentId: '',
-      email: '',
-      contactNumber: '',
-      course: '',
-      yearLevel: '',
-      wantsFollowUp: false
-    }
+  const [formData, setFormData] = useState(() => {
+    const validCategories = ['academic', 'administrative', 'extracurricular', 'general'];
+    const preselected = location.state?.preselectedCategory;
+    return {
+      category: validCategories.includes(preselected) ? preselected : '',
+      title: '',
+      content: '',
+      submitter: {
+        name: '',
+        studentId: '',
+        email: '',
+        contactNumber: '',
+        course: '',
+        yearLevel: '',
+        wantsFollowUp: false
+      }
+    };
   });
 
   const categories = [
@@ -568,12 +568,8 @@ const SuggestionForm = () => {
 
       {/* Top Navbar */}
       <StudentNavbar
-        onOpenTrack={() => {
-          setActiveTrackCode('');
-          setIsTrackModalOpen(true);
-        }}
+        onOpenTrack={() => setIsTrackModalOpen(true)}
         onOpenQR={() => setIsQRModalOpen(true)}
-        onOpenAbout={() => setIsAboutModalOpen(true)}
         onOpenGuide={() => setIsGuideModalOpen(true)}
       />
 
@@ -582,7 +578,7 @@ const SuggestionForm = () => {
           {/* Left Institutional Rail (Desktop Split-Panel Anchor) */}
           <aside className="form-sidebar" aria-label="Submission progress and context">
             <div className="sidebar-top">
-              <span className="sidebar-eyebrow">Student Feedback Desk</span>
+              <span className="sidebar-eyebrow">Student Suggestion Portal</span>
               <h2 className="sidebar-heading">Share ideas that shape campus life.</h2>
             </div>
 
@@ -699,7 +695,7 @@ const SuggestionForm = () => {
                   <p className="context-card-body">
                     {isAnonymous
                       ? 'Your name, email, and student ID are never stored or visible to SSG officers. Track status anytime with your SSG code.'
-                      : 'Your contact details allow the Feedback Committee to coordinate updates directly alongside your SSG tracking code.'}
+                      : 'Your contact details allow the SSG Feedback & Suggestions Committee to coordinate updates directly alongside your SSG tracking code.'}
                   </p>
                 </>
               )}
@@ -1068,7 +1064,7 @@ const SuggestionForm = () => {
                       <strong>Signed in as {student.name || student.email}</strong>
                       <p>
                         {isAnonymous
-                          ? 'Because Anonymous is selected, your identity remains 100% hidden from SSG officers, but this report will automatically appear in your personal "My Reports" dashboard.'
+                          ? 'Because Anonymous is selected, your identity remains 100% hidden from SSG officers, but this report will automatically appear in your personal "My Saved Reports" dashboard.'
                           : 'Your contact details can help SSG officers follow up with you directly regarding this suggestion.'}
                       </p>
                     </div>
@@ -1346,135 +1342,137 @@ const SuggestionForm = () => {
             {step === 4 && (
               <motion.div
                 key="step4"
-                initial={{ opacity: 0, scale: 0.9 }}
-                animate={{ opacity: 1, scale: 1 }}
+                initial={{ opacity: 0, x: 14 }}
+                animate={{ opacity: 1, x: 0 }}
+                transition={{ duration: 0.2 }}
                 className="form-step success-step"
               >
-                <motion.div
-                  className="success-icon"
-                  initial={{ scale: 0 }}
-                  animate={{ scale: 1 }}
-                  transition={{ type: 'spring', stiffness: 260, damping: 20 }}
-                >
-                  <span>✓</span>
-                </motion.div>
-
-                <motion.h2
-                  initial={{ opacity: 0, y: 20 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  transition={{ delay: 0.4 }}
-                >
-                  Suggestion Submitted!
-                </motion.h2>
-
-                <motion.p
-                  initial={{ opacity: 0, y: 20 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  transition={{ delay: 0.5 }}
-                  className="success-message"
-                >
-                  Thank you for helping improve CTU Daanbantayan Campus
-                </motion.p>
-
-                {/* AI Priority Badge */}
-                {aiPriority && (
-                  <motion.div
-                    className={`ai-priority-badge ${!aiPriority.analyzed ? 'ai-fallback' : ''}`}
-                    initial={{ opacity: 0, y: 20 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    transition={{ delay: 0.55 }}
-                  >
-                    <div className="ai-badge-header">
-                      <IconCpu size={18} className="ai-icon" />
-                      <span className="ai-label">AI Priority Analysis</span>
-                      {aiPriority.analyzed ? (
-                        <span className="ai-verified">
-                          <IconCheck size={12} strokeWidth={2.5} className="verified-check-svg" />
-                          <span>Analyzed</span>
-                        </span>
-                      ) : (
-                        <span className="ai-pending">Pending Review</span>
-                      )}
+                <div className="step-body-content step-body-success">
+                  {/* Compact Confirmation Header */}
+                  <div className="success-header-row">
+                    <motion.div
+                      className="success-icon"
+                      initial={{ scale: 0 }}
+                      animate={{ scale: 1 }}
+                      transition={{ type: 'spring', stiffness: 260, damping: 20 }}
+                    >
+                      <IconCheck size={22} strokeWidth={3} />
+                    </motion.div>
+                    <div className="success-header-copy">
+                      <h2>Suggestion Submitted!</h2>
+                      <p className="success-message">
+                        Thank you for helping improve CTU Daanbantayan Campus
+                      </p>
                     </div>
-                    <div className={`ai-priority-level priority-${aiPriority.priority}`}>
-                      {aiPriority.priority.toUpperCase()}
-                    </div>
-                    <p className="ai-reason">
-                      {aiPriority.reason || 'Priority assigned based on suggestion content.'}
-                    </p>
-                  </motion.div>
-                )}
-
-                <motion.div
-                  className="tracking-code-box"
-                  initial={{ opacity: 0, y: 20 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  transition={{ delay: 0.6 }}
-                >
-                  <label>Your Tracking Code</label>
-                  <div className="tracking-code-display">
-                    <span className="tracking-code">{trackingCode}</span>
-                    <button type="button" className="copy-btn" onClick={copyTrackingCode}>
-                      <IconCopy size={14} style={{ marginRight: '4px' }} />
-                      Copy
-                    </button>
                   </div>
-                  <p className="tracking-note">
-                    Save this code to track the status of your suggestion
-                  </p>
-                </motion.div>
 
-                {student ? (
+                  {/* Tracking Code Box */}
                   <motion.div
-                    className="account-save-status"
-                    initial={{ opacity: 0, y: 15 }}
+                    className="tracking-code-box"
+                    initial={{ opacity: 0, y: 10 }}
                     animate={{ opacity: 1, y: 0 }}
-                    transition={{ delay: 0.65 }}
+                    transition={{ delay: 0.1 }}
                   >
-                    <span className="save-icon">
-                      <IconFolder size={22} color="#16a34a" />
-                    </span>
-                    <div>
-                      <strong>Saved to Your Account!</strong>
-                      <p>This report has been automatically linked to your personal <em>My Reports</em> list for easy tracking across devices.</p>
+                    <div className="tracking-code-meta">
+                      <label>Your Tracking Code</label>
+                      <p className="tracking-note">
+                        Save this code to check official updates anytime
+                      </p>
+                    </div>
+                    <div className="tracking-code-display">
+                      <span className="tracking-code">{trackingCode}</span>
+                      <button type="button" className="copy-btn" onClick={copyTrackingCode}>
+                        <IconCopy size={14} />
+                        <span>Copy</span>
+                      </button>
+                    </div>
+                  </motion.div>
+
+                  {/* AI Priority Analysis Card (Always Visible & Unclipped) */}
+                  {aiPriority && (
+                    <motion.div
+                      className={`ai-priority-badge ${!aiPriority.analyzed ? 'ai-fallback' : ''}`}
+                      initial={{ opacity: 0, y: 10 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      transition={{ delay: 0.18 }}
+                    >
+                      <div className="ai-badge-header">
+                        <div className="ai-header-left">
+                          <IconCpu size={16} className="ai-icon" />
+                          <span className="ai-label">AI Priority Analysis</span>
+                          {aiPriority.analyzed ? (
+                            <span className="ai-verified">
+                              <IconCheck size={11} strokeWidth={2.5} className="verified-check-svg" />
+                              <span>Analyzed</span>
+                            </span>
+                          ) : (
+                            <span className="ai-pending">Pending Review</span>
+                          )}
+                        </div>
+                        <span className={`ai-priority-level priority-${(aiPriority.priority || 'medium').toLowerCase()}`}>
+                          {(aiPriority.priority || 'MEDIUM').toUpperCase()}
+                        </span>
+                      </div>
+                      <p className="ai-reason">
+                        {aiPriority.reason || 'Priority assigned based on suggestion content.'}
+                      </p>
+                    </motion.div>
+                  )}
+
+                  {/* Account Save Notice or Guest Tip */}
+                  {student ? (
+                    <motion.div
+                      className="account-save-status"
+                      initial={{ opacity: 0, y: 10 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      transition={{ delay: 0.24 }}
+                    >
+                      <div className="account-save-left">
+                        <span className="save-icon">
+                          <IconFolder size={20} color="#16a34a" />
+                        </span>
+                        <div className="account-save-copy">
+                          <strong>Saved to Your Account</strong>
+                          <p>Linked to <em>My Saved Reports</em> for {student.email}</p>
+                        </div>
+                      </div>
                       <button
                         type="button"
                         className="btn-view-reports"
                         onClick={() => setIsMyReportsOpen(true)}
                       >
-                        Open My Reports ({student.email})
+                        Open My Saved Reports
                       </button>
-                    </div>
-                  </motion.div>
-                ) : (
-                  <motion.div
-                    className="guest-tip-box"
-                    initial={{ opacity: 0, y: 15 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    transition={{ delay: 0.65 }}
-                  >
-                    <span className="tip-icon">
-                      <IconSparkles size={20} color="#2563eb" />
-                    </span>
-                    <div>
-                      <strong>Tip for next time:</strong>
-                      <p>Sign in with your Google account anytime to keep all your tracking codes saved automatically without needing to memorize them.</p>
-                    </div>
-                  </motion.div>
-                )}
+                    </motion.div>
+                  ) : (
+                    <motion.div
+                      className="guest-tip-box"
+                      initial={{ opacity: 0, y: 10 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      transition={{ delay: 0.24 }}
+                    >
+                      <span className="tip-icon">
+                        <IconSparkles size={18} color="#2563eb" />
+                      </span>
+                      <div>
+                        <strong>Tip for next time:</strong>
+                        <p>Sign in with your Google account anytime to keep all your tracking codes saved automatically across devices.</p>
+                      </div>
+                    </motion.div>
+                  )}
+                </div>
 
-                <motion.div
-                  className="success-actions"
-                  initial={{ opacity: 0, y: 20 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  transition={{ delay: 0.7 }}
-                >
+                <div className="form-actions success-actions">
+                  <span className="actions-privacy-note">
+                    <IconShieldCheck size={14} />
+                    <span>Queued for SSG Feedback &amp; Suggestions Committee review</span>
+                  </span>
                   <button type="button" onClick={resetForm} className="btn btn-primary">
                     Submit Another Suggestion
                   </button>
-                </motion.div>
-                </motion.div>
-              )}
+                </div>
+              </motion.div>
+            )}
             </AnimatePresence>
             </div>
           </div>
@@ -1483,135 +1481,20 @@ const SuggestionForm = () => {
         {/* Footer */}
         <footer className="form-footer">
           <p className="footer-org">Supreme Student Government · Cebu Technological University – Daanbantayan Campus</p>
-          <p className="footer-resolution">SSG Resolution No. 031, Series of 2025–2026 · Feedback & Suggestions Committee</p>
+          <p className="footer-resolution">SSG Feedback &amp; Suggestions Committee</p>
         </footer>
 
         {/* My Reports Modal */}
         <MyReportsModal
           isOpen={isMyReportsOpen}
           onClose={() => setIsMyReportsOpen(false)}
-          onTrackCode={(code) => {
-            setActiveTrackCode(code);
-            setIsTrackModalOpen(true);
-          }}
         />
 
-        {/* Track Suggestion Modal */}
+        {/* Track Code Modal */}
         <TrackSuggestion
           isOpen={isTrackModalOpen}
-          onClose={() => {
-            setIsTrackModalOpen(false);
-            setActiveTrackCode('');
-          }}
-          initialCode={activeTrackCode}
+          onClose={() => setIsTrackModalOpen(false)}
         />
-
-        {/* About System Modal */}
-        <AnimatePresence>
-          {isAboutModalOpen && (
-            <motion.div
-              className="about-modal-overlay"
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              onClick={() => setIsAboutModalOpen(false)}
-            >
-              <motion.div
-                className="about-modal"
-                initial={{ opacity: 0, scale: 0.9, y: 20 }}
-                animate={{ opacity: 1, scale: 1, y: 0 }}
-                exit={{ opacity: 0, scale: 0.9, y: 20 }}
-                onClick={(e) => e.stopPropagation()}
-              >
-                <div className="about-modal-header">
-                  <div className="about-modal-icon">
-                    <IconInfoCircle size={22} color="#fca5a5" />
-                  </div>
-                  <h2>About SSG InnoVoice</h2>
-                  <button
-                    className="about-modal-close"
-                    onClick={() => setIsAboutModalOpen(false)}
-                    aria-label="Close"
-                  >
-                    <IconX size={20} />
-                  </button>
-                </div>
-
-                <div className="about-modal-content">
-                  <div className="about-section">
-                    <h3>
-                      <IconTarget size={16} style={{ marginRight: '6px', verticalAlign: 'text-bottom' }} />
-                      Purpose
-                    </h3>
-                    <p>SSG InnoVoice is a digital student suggestion system that provides an accessible online platform for students to share feedback, suggestions, and innovative ideas to improve campus life, academic services, and student welfare.</p>
-                  </div>
-
-                  <div className="about-section">
-                    <h3>
-                      <IconScale size={16} style={{ marginRight: '6px', verticalAlign: 'text-bottom' }} />
-                      Legal Basis
-                    </h3>
-                    <p>Established under <strong>SSG Resolution No. 031, Series of 2025-2026</strong>, authored by Hon. Marco C. Montellano and co-authored by Hon. Leslie Jane Dela Peña.</p>
-                  </div>
-
-                  <div className="about-section">
-                    <h3>
-                      <IconSparkles size={16} style={{ marginRight: '6px', verticalAlign: 'text-bottom' }} />
-                      Key Features
-                    </h3>
-                    <ul>
-                      <li><strong>Anonymous Submission</strong> – Your identity remains completely private</li>
-                      <li><strong>Tracking System</strong> – Monitor your suggestion's status with a unique code</li>
-                      <li><strong>Multiple Categories</strong> – Academic, Administrative, Extracurricular, and more</li>
-                      <li><strong>24/7 Accessibility</strong> – Submit anytime, anywhere via web browser</li>
-                    </ul>
-                  </div>
-
-                  <div className="about-section">
-                    <h3>
-                      <IconUsers size={16} style={{ marginRight: '6px', verticalAlign: 'text-bottom' }} />
-                      Feedback Committee
-                    </h3>
-                    <p>Suggestions are reviewed by the SSG Feedback Committee, chaired by Hon. Marco C. Montellano, and forwarded to appropriate campus departments for action.</p>
-                  </div>
-
-                  <div className="about-section">
-                    <h3>
-                      <IconActivity size={16} style={{ marginRight: '6px', verticalAlign: 'text-bottom' }} />
-                      Status Updates
-                    </h3>
-                    <ul className="status-list">
-                      <li><span className="status-badge submitted">Submitted</span> Your suggestion has been received</li>
-                      <li><span className="status-badge review">Under Review</span> Being evaluated by the committee</li>
-                      <li><span className="status-badge forwarded">Forwarded</span> Sent to the appropriate department</li>
-                      <li><span className="status-badge action">Action Taken</span> Steps are being implemented</li>
-                      <li><span className="status-badge resolved">Resolved</span> Successfully addressed</li>
-                      <li><span className="status-badge rejected">Rejected</span> Cannot be implemented</li>
-                    </ul>
-                  </div>
-
-                  <div className="about-section guidelines">
-                    <h3>
-                      <IconAlertTriangle size={16} style={{ marginRight: '6px', verticalAlign: 'text-bottom' }} />
-                      Submission Guidelines
-                    </h3>
-                    <ul>
-                      <li>Be respectful and constructive in your feedback</li>
-                      <li>Avoid offensive language or personal attacks</li>
-                      <li>Provide clear and detailed descriptions</li>
-                      <li>One suggestion per submission for better tracking</li>
-                    </ul>
-                  </div>
-                </div>
-
-                <div className="about-modal-footer">
-                  <p>Supreme Student Government • CTU Daanbantayan Campus</p>
-                  <p className="resolution-note">Resolution No. 031, S. 2025-2026</p>
-                </div>
-              </motion.div>
-            </motion.div>
-          )}
-        </AnimatePresence>
 
         {/* QR Code Share Modal */}
         <QRCodeModal

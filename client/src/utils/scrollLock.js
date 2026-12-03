@@ -45,6 +45,17 @@ export const unlockBodyScroll = () => {
   }
 };
 
+export const resetBodyScrollLock = () => {
+  if (typeof document === 'undefined') return;
+
+  activeModalsCount = 0;
+  document.body.classList.remove('modal-scroll-locked');
+  document.documentElement.classList.remove('modal-scroll-locked');
+  document.body.style.overflow = '';
+  document.documentElement.style.overflow = '';
+  document.body.style.paddingRight = '';
+};
+
 export const useBodyScrollLock = (isOpen) => {
   useEffect(() => {
     if (!isOpen) return;

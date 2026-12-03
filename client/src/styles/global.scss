@@ -19,7 +19,7 @@ html {
   -moz-osx-font-smoothing: grayscale;
   background-color: #0F172A; // Clean dark slate canvas
   color: $text-secondary;
-  overflow-x: hidden;
+  overflow-x: clip;
   overflow-y: auto;
   scroll-behavior: smooth;
   overscroll-behavior-y: none; // Disables elastic rubber-band scroll bounce gap
@@ -142,7 +142,8 @@ body {
   margin: 0;
   padding: 0;
   min-height: 100vh;
-  overflow-x: hidden;
+  overflow-x: clip;
+  overflow-y: visible;
   -webkit-overflow-scrolling: touch;
   -webkit-text-size-adjust: 100%;
   -ms-text-size-adjust: 100%;

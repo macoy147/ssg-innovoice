@@ -42,7 +42,11 @@ const activityLogSchema = new mongoose.Schema({
       'restore_suggestion',
       'permanent_delete',
       'empty_trash',
-      'mark_read'
+      'mark_read',
+      '2fa_enabled',
+      '2fa_disabled',
+      '2fa_verified',
+      '2fa_devices_revoked'
     ]
   },
   

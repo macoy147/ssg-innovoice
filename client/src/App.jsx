@@ -1,11 +1,43 @@
 import { useState, useEffect } from 'react';
-import { BrowserRouter as Router, Routes, Route } from 'react-router-dom';
+import { BrowserRouter as Router, Routes, Route, useLocation } from 'react-router-dom';
+import { motion } from 'framer-motion';
 import { IconDeviceMobile, IconShare, IconX } from '@tabler/icons-react';
 import LoadingScreen from './components/LoadingScreen/LoadingScreen';
+import LandingPage from './components/LandingPage/LandingPage';
 import SuggestionForm from './components/SuggestionForm/SuggestionForm';
 import AdminPanel from './components/AdminPanel/AdminPanel';
 import NotFound from './components/NotFound/NotFound';
+import { resetBodyScrollLock } from './utils/scrollLock';
 import './styles/global.scss';
+
+const PAGE_EASE = [0.22, 1, 0.36, 1];
+
+const AnimatedRoutes = () => {
+  const location = useLocation();
+
+  useEffect(() => {
+    resetBodyScrollLock();
+    window.scrollTo({ top: 0, behavior: 'auto' });
+  }, [location.pathname]);
+
+  return (
+    <motion.div
+      key={location.pathname}
+      className="route-transition-shell"
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      transition={{ duration: 0.28, ease: PAGE_EASE }}
+    >
+      <Routes location={location}>
+        <Route path="/" element={<LandingPage />} />
+        <Route path="/submit" element={<SuggestionForm />} />
+        <Route path="/portal" element={<SuggestionForm />} />
+        <Route path="/admin" element={<AdminPanel />} />
+        <Route path="*" element={<NotFound />} />
+      </Routes>
+    </motion.div>
+  );
+};
 
 // PWA Install Prompt Component
 const InstallPrompt = ({ onClose }) => {
@@ -16,7 +48,7 @@ const InstallPrompt = ({ onClose }) => {
     // Check if already installed or dismissed
     const dismissed = localStorage.getItem('pwa-install-dismissed');
     const isStandalone = window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone;
-    
+
     if (dismissed || isStandalone) {
       return;
     }
@@ -101,11 +133,7 @@ function App() {
       ) : (
         <>
           <InstallPrompt />
-          <Routes>
-            <Route path="/" element={<SuggestionForm />} />
-            <Route path="/admin" element={<AdminPanel />} />
-            <Route path="*" element={<NotFound />} />
-          </Routes>
+          <AnimatedRoutes />
         </>
       )}
     </Router>

@@ -130,6 +130,8 @@ app.get('/', (req, res) => {
 
 // Apply specific rate limiters to routes
 app.use('/api/admin/verify', authLimiter);
+app.use('/api/admin/2fa/verify', authLimiter);
+app.use('/api/admin/2fa/send-otp', authLimiter);
 app.use('/api/auth/student/google', authLimiter);
 app.use('/api/suggestions', submissionLimiter);
 

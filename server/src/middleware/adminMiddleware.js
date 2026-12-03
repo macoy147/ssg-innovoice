@@ -1,8 +1,14 @@
 import adminService from '../services/adminService.js';
 import studentAuthService from '../services/studentAuthService.js';
+import twoFactorService from '../services/twoFactorService.js';
+import { maskEmail } from '../utils/totp.js';
 import logger from '../utils/logger.js';
 
-export const verifyAdminPassword = (req, res, next) => {
+/**
+ * Resolve and attach req.adminInfo from session or Google Bearer token.
+ * Does NOT enforce 2FA — used for /me, /logout, and /2fa/verify endpoints.
+ */
+export const verifyAdminIdentity = (req, res, next) => {
   // 1. Prefer session-based auth
   if (req.session?.admin) {
     req.adminInfo = req.session.admin;
@@ -39,6 +45,39 @@ export const verifyAdminPassword = (req, res, next) => {
   return res.status(401).json({
     success: false,
     message: 'Authorized Google Officer authentication required'
+  });
+};
+
+/**
+ * Full admin guard: verifies whitelisted Google officer identity AND enforces 2FA when enabled.
+ */
+export const verifyAdminPassword = (req, res, next) => {
+  verifyAdminIdentity(req, res, async () => {
+    try {
+      const email = req.adminInfo?.email;
+      if (!email) {
+        return next();
+      }
+
+      const security = await twoFactorService.findSecurity(email);
+      if (security?.twoFactorEnabled && !twoFactorService.isRequest2faVerified(req, security)) {
+        return res.status(403).json({
+          success: false,
+          code: 'TWO_FACTOR_REQUIRED',
+          message: 'Two-factor authentication verification required',
+          twoFactorMethod: security.twoFactorMethod,
+          emailMasked: maskEmail(security.email)
+        });
+      }
+
+      return next();
+    } catch (err) {
+      logger.error('Error enforcing admin 2FA middleware', { error: err.message });
+      return res.status(500).json({
+        success: false,
+        message: 'Failed to verify administrative security session'
+      });
+    }
   });
 };
 

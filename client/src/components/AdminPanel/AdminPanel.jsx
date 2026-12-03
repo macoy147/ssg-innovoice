@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { GoogleLogin } from '@react-oauth/google';
 import { useStudentAuth } from '../../context/StudentAuthContext';
@@ -59,11 +59,15 @@ import {
   IconSortDescending,
   IconSortAscending,
   IconTrendingDown,
-  IconFolder
+  IconFolder,
+  IconSettings
 } from '@tabler/icons-react';
 import NotFound from '../NotFound/NotFound';
+import AdminSettings from './AdminSettings';
+import AdminTwoFactorChallenge from './AdminTwoFactorChallenge';
 import './AdminPanel.scss';
 import API_URL from '../../config/api';
+import { useBodyScrollLock } from '../../utils/scrollLock';
 
 const STATUS_OPTIONS = [
   { value: 'submitted', label: 'Submitted', color: '#374151', bg: '#F3F4F6', text: '#374151', border: '#D1D5DB' },
@@ -200,6 +204,10 @@ function AdminPanel() {
   const navigate = useNavigate();
   const { student, logout, loginWithGoogle, isLoading: isAuthLoading } = useStudentAuth();
   const [isAuthenticated, setIsAuthenticated] = useState(false);
+  const [authChecked, setAuthChecked] = useState(false);
+  const [requires2FA, setRequires2FA] = useState(false);
+  const [twoFactorEnabled, setTwoFactorEnabled] = useState(false);
+  const [twoFactorChallenge, setTwoFactorChallenge] = useState({ method: 'totp', emailMasked: '' });
   const [loginError, setLoginError] = useState('');
   const [isLoading, setIsLoading] = useState(false);
 
@@ -210,7 +218,14 @@ function AdminPanel() {
 
   // Real-time live alerts and notification sounds
   const [liveAlerts, setLiveAlerts] = useState([]);
-  const [soundEnabled, setSoundEnabled] = useState(true);
+  const [soundEnabled, setSoundEnabled] = useState(() => {
+    try {
+      const saved = localStorage.getItem('adminSoundEnabled');
+      return saved !== null ? JSON.parse(saved) : true;
+    } catch {
+      return true;
+    }
+  });
 
   // Synthesize a pleasant two-tone melodic chime via Web Audio API
   const playNotificationChime = () => {
@@ -306,6 +321,7 @@ function AdminPanel() {
 
   // Dashboard state
   const [suggestions, setSuggestions] = useState([]);
+  const [suggestionsError, setSuggestionsError] = useState('');
   const [stats, setStats] = useState({
     total: 0,
     recentCount: 0,
@@ -386,6 +402,26 @@ function AdminPanel() {
   const activityFiltersRef = useRef(activityFilters);
   const activityPaginationRef = useRef(activityPagination);
   const activeTabRef = useRef(activeTab);
+  const soundEnabledRef = useRef(soundEnabled);
+  const suggestionsAbortRef = useRef(null);
+  const suggestionsReqIdRef = useRef(0);
+  const prevSearchRef = useRef(filters.search);
+
+  useEffect(() => {
+    soundEnabledRef.current = soundEnabled;
+  }, [soundEnabled]);
+
+  // Helper to update suggestion filters while always resetting to page 1
+  const updateFilters = (updater) => {
+    setFilters(prev => (typeof updater === 'function' ? updater(prev) : updater));
+    setPagination(prev => (prev.page === 1 ? prev : { ...prev, page: 1 }));
+  };
+
+  // Helper to update activity filters while always resetting to page 1
+  const updateActivityFilters = (updater) => {
+    setActivityFilters(prev => (typeof updater === 'function' ? updater(prev) : updater));
+    setActivityPagination(prev => (prev.page === 1 ? prev : { ...prev, page: 1 }));
+  };
 
   useEffect(() => {
     activeTabRef.current = activeTab;
@@ -407,23 +443,54 @@ function AdminPanel() {
     activityPaginationRef.current = activityPagination;
   }, [activityPagination]);
 
-  // Authenticated Admin Fetch helper (attaches Bearer token for Google RBAC SSO)
-  const adminFetch = (url, options = {}) => {
+  // Authenticated Admin Fetch helper (attaches Bearer token + 2FA session / trusted device headers)
+  const adminFetch = useCallback(async (url, options = {}) => {
     const token = localStorage.getItem('innovoice_student_jwt_token');
-    return fetch(url, {
+    const twoFactorToken = sessionStorage.getItem('innovoice_admin_2fa_token');
+    const trustToken = localStorage.getItem('innovoice_admin_trust_token');
+    const res = await fetch(url, {
       ...options,
       credentials: 'include',
       headers: {
         ...(options.headers || {}),
-        ...(token ? { 'Authorization': `Bearer ${token}` } : {})
+        ...(token ? { 'Authorization': `Bearer ${token}` } : {}),
+        ...(twoFactorToken ? { 'X-Admin-2FA-Token': twoFactorToken } : {}),
+        ...(trustToken ? { 'X-Admin-Trust-Token': trustToken } : {})
       }
     });
-  };
 
-  // Save theme preference
+    if (res.status === 403) {
+      try {
+        const cloned = await res.clone().json();
+        if (cloned?.code === 'TWO_FACTOR_REQUIRED') {
+          setTwoFactorChallenge({
+            method: cloned.twoFactorMethod || 'totp',
+            emailMasked: cloned.emailMasked || ''
+          });
+          setTwoFactorEnabled(true);
+          setRequires2FA(true);
+          setIsAuthenticated(false);
+        }
+      } catch {
+        // non-JSON 403
+      }
+    }
+
+    return res;
+  }, []);
+
+  // Save theme & sound preferences locally
   useEffect(() => {
     localStorage.setItem('adminDarkMode', JSON.stringify(darkMode));
   }, [darkMode]);
+
+  useEffect(() => {
+    localStorage.setItem('adminSoundEnabled', JSON.stringify(soundEnabled));
+  }, [soundEnabled]);
+
+  const handleTwoFactorStatusChange = useCallback((enabled) => {
+    setTwoFactorEnabled(Boolean(enabled));
+  }, []);
 
   // Calculate unread count - use stats if available, otherwise count from suggestions
   const unreadCount = stats?.unreadCount !== undefined
@@ -483,7 +550,9 @@ function AdminPanel() {
   };
 
   useEffect(() => {
-    // 1. If currently signed in with authorized Google Admin account
+    let cancelled = false;
+
+    // Hydrate officer display metadata quickly while validating session & 2FA state with server
     if (student?.isAdmin) {
       const officerInfo = {
         role: student.adminRole || 'executive',
@@ -495,53 +564,122 @@ function AdminPanel() {
       };
       setAdminInfo(officerInfo);
       sessionStorage.setItem('adminInfo', JSON.stringify(officerInfo));
-      setIsAuthenticated(true);
-      return;
-    }
-
-    const savedAdminInfo = sessionStorage.getItem('adminInfo');
-
-    // Hydrate UI quickly (not used as primary authentication)
-    if (savedAdminInfo) {
-      try {
-        setAdminInfo(JSON.parse(savedAdminInfo));
-      } catch {
-        // ignore
+    } else {
+      const savedAdminInfo = sessionStorage.getItem('adminInfo');
+      if (savedAdminInfo) {
+        try {
+          setAdminInfo(JSON.parse(savedAdminInfo));
+        } catch {
+          // ignore
+        }
       }
     }
 
-    // Validate session cookie / Bearer token with the server
+    // Always validate session / Bearer token AND 2FA requirement with the server
     (async () => {
       try {
-        const token = localStorage.getItem('innovoice_student_jwt_token');
-        const res = await fetch(`${API_URL}/api/admin/me`, {
-          credentials: 'include',
-          headers: {
-            ...(token ? { 'Authorization': `Bearer ${token}` } : {})
-          }
-        });
+        const res = await adminFetch(`${API_URL}/api/admin/me`);
         const data = await res.json();
+        if (cancelled) return;
+
         if (data.success && data.admin) {
           setAdminInfo(data.admin);
           sessionStorage.setItem('adminInfo', JSON.stringify(data.admin));
-          setIsAuthenticated(true);
+          setTwoFactorEnabled(Boolean(data.twoFactorEnabled));
+
+          // Hydrate server-saved preferences if not yet explicitly set in localStorage
+          if (data.preferences) {
+            if (localStorage.getItem('adminSoundEnabled') === null && typeof data.preferences.soundEnabled === 'boolean') {
+              setSoundEnabled(data.preferences.soundEnabled);
+            }
+            if (localStorage.getItem('adminDarkMode') === null && typeof data.preferences.darkMode === 'boolean') {
+              setDarkMode(data.preferences.darkMode);
+            }
+          }
+
+          if (data.requires2FA) {
+            setTwoFactorChallenge({
+              method: data.twoFactorMethod || 'totp',
+              emailMasked: data.emailMasked || ''
+            });
+            setRequires2FA(true);
+            setIsAuthenticated(false);
+          } else {
+            setRequires2FA(false);
+            setIsAuthenticated(true);
+          }
         } else {
+          setRequires2FA(false);
           setIsAuthenticated(false);
         }
       } catch {
-        setIsAuthenticated(false);
+        if (!cancelled) {
+          setRequires2FA(false);
+          setIsAuthenticated(false);
+        }
+      } finally {
+        if (!cancelled) {
+          setAuthChecked(true);
+        }
       }
     })();
-  }, [student]);
 
-  // Fetch data when authenticated
+    return () => {
+      cancelled = true;
+    };
+  }, [student, adminFetch]);
+
+  // Fetch dashboard stats & online admins on authentication
   useEffect(() => {
     if (isAuthenticated) {
       fetchStats();
-      fetchSuggestions();
       fetchOnlineAdmins();
     }
+  }, [isAuthenticated]);
+
+  // Fetch suggestions when authenticated, filters, or page change (debounced for search typing)
+  useEffect(() => {
+    if (!isAuthenticated) return;
+
+    const searchChanged = prevSearchRef.current !== filters.search;
+    prevSearchRef.current = filters.search;
+
+    if (searchChanged) {
+      const debounceTimer = setTimeout(() => {
+        fetchSuggestions();
+      }, 280);
+      return () => clearTimeout(debounceTimer);
+    }
+
+    fetchSuggestions();
   }, [isAuthenticated, filters, pagination.page]);
+
+  // Clean up any in-flight suggestion request on unmount
+  useEffect(() => {
+    return () => {
+      if (suggestionsAbortRef.current) {
+        suggestionsAbortRef.current.abort();
+      }
+    };
+  }, []);
+
+  // Reset mobile drawer, hover state, and open dropdowns when crossing the mobile/desktop breakpoint
+  // (e.g. toggling Chrome DevTools F12 mobile emulation on and off)
+  useEffect(() => {
+    let wasMobile = window.innerWidth <= 900;
+    const handleResize = () => {
+      const isNowMobile = window.innerWidth <= 900;
+      if (isNowMobile !== wasMobile) {
+        wasMobile = isNowMobile;
+        setMobileSidebarOpen(false);
+        setSidebarHovered(false);
+        closeAllDropdowns();
+        setActivityDateDropdownOpen(false);
+      }
+    };
+    window.addEventListener('resize', handleResize);
+    return () => window.removeEventListener('resize', handleResize);
+  }, []);
 
   // Heartbeat and online admins synchronization - only when tab is visible
   useEffect(() => {
@@ -618,7 +756,14 @@ function AdminPanel() {
     }
 
     const token = localStorage.getItem('innovoice_student_jwt_token');
-    const sseUrl = `${API_URL}/api/admin/live-stream${token ? `?token=${encodeURIComponent(token)}` : ''}`;
+    const twoFactorToken = sessionStorage.getItem('innovoice_admin_2fa_token');
+    const trustToken = localStorage.getItem('innovoice_admin_trust_token');
+    const sseParams = new URLSearchParams();
+    if (token) sseParams.set('token', token);
+    if (twoFactorToken) sseParams.set('twoFactorToken', twoFactorToken);
+    if (trustToken) sseParams.set('trustToken', trustToken);
+    const sseQuery = sseParams.toString();
+    const sseUrl = `${API_URL}/api/admin/live-stream${sseQuery ? `?${sseQuery}` : ''}`;
 
     let eventSource = null;
     try {
@@ -629,7 +774,7 @@ function AdminPanel() {
           const newSuggestion = JSON.parse(e.data);
 
           // 1. Play audio chime if sound is enabled
-          if (soundEnabled) {
+          if (soundEnabledRef.current) {
             playNotificationChime();
           }
 
@@ -674,7 +819,7 @@ function AdminPanel() {
       }
       clearInterval(liveSyncInterval);
     };
-  }, [isAuthenticated, soundEnabled]);
+  }, [isAuthenticated]);
 
   // Auto-dismiss live alerts after 9 seconds
   useEffect(() => {
@@ -846,7 +991,15 @@ function AdminPanel() {
   };
 
   const fetchSuggestions = async (overrideFilters = null) => {
+    if (suggestionsAbortRef.current) {
+      suggestionsAbortRef.current.abort();
+    }
+    const controller = new AbortController();
+    suggestionsAbortRef.current = controller;
+    const reqId = ++suggestionsReqIdRef.current;
+
     setIsLoading(true);
+    setSuggestionsError('');
     const activeFilters = overrideFilters || filtersRef.current;
     const activePagination = paginationRef.current;
     try {
@@ -873,17 +1026,32 @@ function AdminPanel() {
         ...(dateTo && { dateTo })
       });
 
-      const res = await adminFetch(`${API_URL}/api/admin/suggestions?${params}`);
+      const res = await adminFetch(`${API_URL}/api/admin/suggestions?${params}`, {
+        signal: controller.signal
+      });
+      if (!res.ok) {
+        throw new Error(`HTTP error! status: ${res.status}`);
+      }
       const data = await res.json();
 
-      if (data.success) {
+      if (reqId !== suggestionsReqIdRef.current) return;
+
+      if (data.success && Array.isArray(data.data)) {
         setSuggestions(data.data);
         setPagination(prev => ({ ...prev, ...data.pagination }));
+      } else {
+        setSuggestionsError(data.message || 'Unable to load suggestions.');
       }
     } catch (error) {
+      if (error.name === 'AbortError') return;
       console.error('Error fetching suggestions:', error);
+      if (reqId === suggestionsReqIdRef.current) {
+        setSuggestionsError('Failed to load suggestions. Please try again.');
+      }
     } finally {
-      setIsLoading(false);
+      if (reqId === suggestionsReqIdRef.current) {
+        setIsLoading(false);
+      }
     }
   };
 
@@ -1141,9 +1309,12 @@ function AdminPanel() {
       await logout();
     }
 
-    // Clear admin session data
+    // Clear admin session data (including session-scoped 2FA token)
     sessionStorage.removeItem('adminInfo');
+    sessionStorage.removeItem('innovoice_admin_2fa_token');
     setIsAuthenticated(false);
+    setRequires2FA(false);
+    setTwoFactorEnabled(false);
     setAdminInfo(null);
 
     // Redirect to home page
@@ -1187,7 +1358,11 @@ function AdminPanel() {
       'restore_suggestion': 'restored suggestion',
       'permanent_delete': 'permanently deleted',
       'empty_trash': 'emptied trash',
-      'mark_read': 'marked as read'
+      'mark_read': 'marked as read',
+      '2fa_enabled': 'enabled two-factor authentication',
+      '2fa_disabled': 'disabled two-factor authentication',
+      '2fa_verified': 'verified 2FA sign-in',
+      '2fa_devices_revoked': 'revoked trusted 2FA devices'
     };
     return actionLabels[action] || action;
   };
@@ -1222,6 +1397,14 @@ function AdminPanel() {
         return { label: 'Viewed Suggestion', color: '#374151', bg: '#F1F5F9', border: '#CBD5E1', icon: <IconEye size={14} />, category: 'status' };
       case 'mark_read':
         return { label: 'Marked as Read', color: '#374151', bg: '#F1F5F9', border: '#CBD5E1', icon: <IconCheck size={14} />, category: 'status' };
+      case '2fa_enabled':
+        return { label: '2FA Enabled', color: '#03543F', bg: '#DEF7EC', border: '#BCF0DA', icon: <IconShieldCheck size={14} />, category: 'auth' };
+      case '2fa_disabled':
+        return { label: '2FA Disabled', color: '#B91C1C', bg: '#FEE2E2', border: '#F8B4B4', icon: <IconShieldLock size={14} />, category: 'auth' };
+      case '2fa_verified':
+        return { label: '2FA Verified', color: '#9F1239', bg: '#FCE7F3', border: 'rgba(159, 18, 57, 0.25)', icon: <IconShieldCheck size={14} />, category: 'auth' };
+      case '2fa_devices_revoked':
+        return { label: 'Trusted Devices Revoked', color: '#92400E', bg: '#FEF3C7', border: '#FDE68A', icon: <IconDevices size={14} />, category: 'auth' };
       default:
         return { label: formatAction(action), color: '#475569', bg: '#F1F5F9', border: '#CBD5E1', icon: <IconActivity size={14} />, category: 'other' };
     }
@@ -1434,17 +1617,19 @@ function AdminPanel() {
     }
   };
 
-  // Lock body scroll when inspector or critical modals are open
-  useEffect(() => {
-    if (inspectingLog || cleanupModalOpen || bulkDeleteModalOpen || statusModalOpen || deleteModalOpen || photoModalOpen) {
-      document.body.style.overflow = 'hidden';
-    } else {
-      document.body.style.overflow = '';
-    }
-    return () => {
-      document.body.style.overflow = '';
-    };
-  }, [inspectingLog, cleanupModalOpen, bulkDeleteModalOpen, statusModalOpen, deleteModalOpen, photoModalOpen]);
+  // Lock body scroll safely via shared ref-counted utility when modals or mobile drawer are open
+  useBodyScrollLock(Boolean(
+    inspectingLog ||
+    cleanupModalOpen ||
+    bulkDeleteModalOpen ||
+    statusModalOpen ||
+    deleteModalOpen ||
+    photoModalOpen ||
+    dateRangeModalOpen ||
+    emptyTrashModalOpen ||
+    activityDateModalOpen ||
+    mobileSidebarOpen
+  ));
 
   // Open suggestion directly from an activity log item
   const handleOpenReportFromLog = async (log) => {
@@ -1469,7 +1654,7 @@ function AdminPanel() {
       setSelectedSuggestion(match);
       markAsRead(match._id);
       if (cleanTrackingCode) {
-        setFilters(prev => ({ ...prev, search: cleanTrackingCode, view: 'active', category: 'all', status: 'all' }));
+        updateFilters(prev => ({ ...prev, search: cleanTrackingCode, view: 'active', category: 'all', status: 'all' }));
       }
       showNotification(`Viewing report #${match.trackingCode || 'selected'}`, 'success');
       return;
@@ -1512,7 +1697,7 @@ function AdminPanel() {
               const exists = prev.some(p => p._id === found._id);
               return exists ? prev : [found, ...prev];
             });
-            setFilters(prev => ({ ...prev, search: cleanTrackingCode, view: 'active', category: 'all', status: 'all' }));
+            updateFilters(prev => ({ ...prev, search: cleanTrackingCode, view: 'active', category: 'all', status: 'all' }));
             showNotification(`Viewing report #${found.trackingCode || 'selected'}`, 'success');
             return;
           }
@@ -1524,17 +1709,36 @@ function AdminPanel() {
     }
   };
 
-  // While validating student session/token on initial mount, avoid flashing the login card
-  if (!isAuthenticated && isAuthLoading && !student) {
+  // While validating student session/token or server 2FA status on initial mount, avoid flashing the login card
+  if (!isAuthenticated && !requires2FA && (!authChecked || (isAuthLoading && !student))) {
     return (
       <div className="admin-page">
         <div className="admin-login-page">
           <div className="login-card" style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', minHeight: 320, gap: '1rem' }}>
-            <span className="lock-icon"><IconShieldCheck size={48} color="#6366f1" /></span>
+            <span className="lock-icon"><IconShieldCheck size={48} color="#9F1239" /></span>
             <p style={{ color: '#64748b', fontSize: '0.95rem' }}>Verifying administrative credentials...</p>
           </div>
         </div>
       </div>
+    );
+  }
+
+  // Two-Factor Authentication Verification Gate
+  if (requires2FA && !isAuthenticated) {
+    return (
+      <AdminTwoFactorChallenge
+        adminInfo={adminInfo}
+        method={twoFactorChallenge.method}
+        emailMasked={twoFactorChallenge.emailMasked}
+        adminFetch={adminFetch}
+        onVerified={(msg) => {
+          setRequires2FA(false);
+          setIsAuthenticated(true);
+          showNotification(msg || 'Two-factor verification successful');
+        }}
+        onSignOut={handleLogout}
+        onBackHome={() => navigate('/')}
+      />
     );
   }
 
@@ -1681,9 +1885,8 @@ function AdminPanel() {
 
         {/* Date Range Modal */}
         {dateRangeModalOpen && (
-          <>
-            <div className="date-modal-overlay" onClick={() => setDateRangeModalOpen(false)} />
-            <div className="date-range-modal">
+          <div className="date-modal-overlay" onClick={() => setDateRangeModalOpen(false)}>
+            <div className="date-range-modal" onClick={(e) => e.stopPropagation()}>
               <div className="date-modal-header">
                 <h3>
                   <svg viewBox="0 0 24 24" width="24" height="24" fill="currentColor">
@@ -1824,7 +2027,7 @@ function AdminPanel() {
                   className="apply-btn"
                   disabled={!tempDateFrom && !tempDateTo}
                   onClick={() => {
-                    setFilters(prev => ({
+                    updateFilters(prev => ({
                       ...prev,
                       datePreset: 'custom',
                       dateFrom: tempDateFrom ? new Date(tempDateFrom).toISOString() : '',
@@ -1837,7 +2040,7 @@ function AdminPanel() {
                 </button>
               </div>
             </div>
-          </>
+          </div>
         )}
 
         {/* Mobile Header */}
@@ -1946,6 +2149,19 @@ function AdminPanel() {
               </span>
               <span className="nav-label">Activity Logs</span>
             </button>
+
+            <button
+              className={`nav-item ${activeTab === 'settings' ? 'active' : ''}`}
+              onClick={() => setActiveTab('settings')}
+              title="Admin Settings & 2FA Security"
+            >
+              <span className="nav-icon-slot nav-icon-wrapper">
+                <IconSettings size={20} />
+                {twoFactorEnabled && <span className="twofa-active-dot" aria-label="2FA Active" />}
+              </span>
+              <span className="nav-label">Settings</span>
+              {twoFactorEnabled && <span className="nav-badge twofa-pill">2FA</span>}
+            </button>
           </nav>
 
           {/* Online Admins Section */}
@@ -2027,9 +2243,9 @@ function AdminPanel() {
                 <div
                   className="user-role-tag"
                   style={{
-                    backgroundColor: `${adminInfo?.color || '#8b5cf6'}20`,
-                    borderColor: `${adminInfo?.color || '#8b5cf6'}50`,
-                    color: adminInfo?.color || '#a78bfa'
+                    backgroundColor: 'rgba(159, 18, 57, 0.28)',
+                    borderColor: 'rgba(253, 164, 175, 0.45)',
+                    color: '#FCE7F3'
                   }}
                 >
                   <IconShieldCheck size={12} />
@@ -2039,36 +2255,7 @@ function AdminPanel() {
             </div>
 
             <div className="sidebar-footer-controls">
-              {/* Utility Toggles Row */}
-              <div className="sidebar-controls-row">
-                {/* Sound Alert Toggle */}
-                <button
-                  type="button"
-                  className={`sidebar-control-btn sound ${soundEnabled ? 'active' : 'muted'}`}
-                  onClick={() => setSoundEnabled(!soundEnabled)}
-                  title={soundEnabled ? 'Live Audio Alerts: ON (Click to mute)' : 'Live Audio Alerts: MUTED (Click to unmute)'}
-                >
-                  <span className="control-icon">
-                    {soundEnabled ? <IconVolume size={18} /> : <IconVolumeOff size={18} />}
-                  </span>
-                  <span className="control-label">{soundEnabled ? 'Sound' : 'Muted'}</span>
-                </button>
-
-                {/* Theme Toggle */}
-                <button
-                  type="button"
-                  className={`sidebar-control-btn theme ${darkMode ? 'dark' : 'light'}`}
-                  onClick={() => setDarkMode(!darkMode)}
-                  title={darkMode ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
-                >
-                  <span className="control-icon">
-                    {darkMode ? <IconMoon size={18} /> : <IconSun size={18} />}
-                  </span>
-                  <span className="control-label">{darkMode ? 'Dark' : 'Light'}</span>
-                </button>
-              </div>
-
-              {/* Dedicated Sign Out Button */}
+              {/* Dedicated Sign Out Button (Sound & Appearance now live in Settings) */}
               <button 
                 type="button" 
                 className="sidebar-signout-btn" 
@@ -2265,7 +2452,7 @@ function AdminPanel() {
                     type="button"
                     className={`view-switch-btn ${filters.view === 'active' || !filters.view ? 'active' : ''}`}
                     onClick={() => {
-                      setFilters(prev => ({ ...prev, view: 'active' }));
+                      updateFilters(prev => ({ ...prev, view: 'active' }));
                       setSelectedIds([]);
                       setSelectedSuggestion(null);
                     }}
@@ -2279,7 +2466,7 @@ function AdminPanel() {
                     type="button"
                     className={`view-switch-btn ${filters.view === 'archived' ? 'active' : ''}`}
                     onClick={() => {
-                      setFilters(prev => ({ ...prev, view: 'archived' }));
+                      updateFilters(prev => ({ ...prev, view: 'archived' }));
                       setSelectedIds([]);
                       setSelectedSuggestion(null);
                     }}
@@ -2293,7 +2480,7 @@ function AdminPanel() {
                     type="button"
                     className={`view-switch-btn trash ${filters.view === 'trash' ? 'active' : ''}`}
                     onClick={() => {
-                      setFilters(prev => ({ ...prev, view: 'trash' }));
+                      updateFilters(prev => ({ ...prev, view: 'trash' }));
                       setSelectedIds([]);
                       setSelectedSuggestion(null);
                     }}
@@ -2321,18 +2508,18 @@ function AdminPanel() {
                     type="text"
                     placeholder="Search suggestions..."
                     value={filters.search}
-                    onChange={(e) => setFilters(prev => ({ ...prev, search: e.target.value }))}
+                    onChange={(e) => updateFilters(prev => ({ ...prev, search: e.target.value }))}
                     onKeyDown={(e) => e.key === 'Enter' && fetchSuggestions()}
                     onFocus={() => setSearchExpanded(true)}
                     onBlur={(e) => {
                       if (!e.target.value) setSearchExpanded(false);
                     }}
                   />
-                  {searchExpanded && filters.search && (
+                  {filters.search && (
                     <button
                       className="search-clear"
                       onClick={() => {
-                        setFilters(prev => ({ ...prev, search: '' }));
+                        updateFilters(prev => ({ ...prev, search: '' }));
                         setSearchExpanded(false);
                       }}
                       aria-label="Clear search"
@@ -2389,11 +2576,30 @@ function AdminPanel() {
                         <div
                           key={cat.value}
                           className={`filter-category-item ${filters.category === cat.value ? 'selected' : ''} ${hoveredCategory === cat.value ? 'hovered' : ''}`}
-                          onMouseEnter={() => setHoveredCategory(cat.value)}
+                          onMouseEnter={() => {
+                            if (window.innerWidth > 768) {
+                              setHoveredCategory(cat.value);
+                            }
+                          }}
                           onClick={() => {
                             if (cat.value === 'all') {
-                              setFilters(prev => ({ ...prev, category: 'all', status: 'all' }));
+                              updateFilters(prev => ({ ...prev, category: 'all', status: 'all' }));
                               setFilterDropdownOpen(false);
+                              setHoveredCategory(null);
+                            } else if (window.innerWidth <= 768) {
+                              // On mobile/touch: first tap expands statuses, tapping active category again applies it
+                              if (hoveredCategory === cat.value) {
+                                updateFilters(prev => ({ ...prev, category: cat.value, status: 'all' }));
+                                setFilterDropdownOpen(false);
+                                setHoveredCategory(null);
+                              } else {
+                                setHoveredCategory(cat.value);
+                              }
+                            } else {
+                              // On desktop: clicking category directly filters by that category (all statuses)
+                              updateFilters(prev => ({ ...prev, category: cat.value, status: 'all' }));
+                              setFilterDropdownOpen(false);
+                              setHoveredCategory(null);
                             }
                           }}
                         >
@@ -2423,8 +2629,9 @@ function AdminPanel() {
                         <div
                           className={`filter-status-item ${filters.category === hoveredCategory && filters.status === 'all' ? 'selected' : ''}`}
                           onClick={() => {
-                            setFilters(prev => ({ ...prev, category: hoveredCategory, status: 'all' }));
+                            updateFilters(prev => ({ ...prev, category: hoveredCategory, status: 'all' }));
                             setFilterDropdownOpen(false);
+                            setHoveredCategory(null);
                           }}
                         >
                           <span className="status-dot all"></span>
@@ -2440,8 +2647,9 @@ function AdminPanel() {
                             key={status.value}
                             className={`filter-status-item ${filters.category === hoveredCategory && filters.status === status.value ? 'selected' : ''}`}
                             onClick={() => {
-                              setFilters(prev => ({ ...prev, category: hoveredCategory, status: status.value }));
+                              updateFilters(prev => ({ ...prev, category: hoveredCategory, status: status.value }));
                               setFilterDropdownOpen(false);
+                              setHoveredCategory(null);
                             }}
                           >
                             <span className="status-dot" style={{ background: status.color }}></span>
@@ -2498,7 +2706,7 @@ function AdminPanel() {
                             setDateRangeModalOpen(true);
                             setDateDropdownOpen(false);
                           } else {
-                            setFilters(prev => ({ ...prev, datePreset: opt.value, dateFrom: '', dateTo: '' }));
+                            updateFilters(prev => ({ ...prev, datePreset: opt.value, dateFrom: '', dateTo: '' }));
                             setDateDropdownOpen(false);
                           }
                         }}
@@ -2589,12 +2797,12 @@ function AdminPanel() {
                         key={opt.value}
                         className={`select-option ${filters.sort === opt.value ? 'selected' : ''}`}
                         onClick={() => {
-                          setFilters(prev => ({ ...prev, sort: opt.value }));
+                          updateFilters(prev => ({ ...prev, sort: opt.value }));
                           setSortDropdownOpen(false);
                         }}
                       >
-                        <span className="sort-icon">{opt.icon}</span>
-                        {opt.label}
+                        <span className="sort-icon">{renderSortIcon(opt.value, 16)}</span>
+                        <span>{opt.label}</span>
                       </div>
                     ))}
                   </div>
@@ -2628,7 +2836,7 @@ function AdminPanel() {
                         key={opt.value}
                         className={`select-option ${filters.identity === opt.value ? 'selected' : ''}`}
                         onClick={() => {
-                          setFilters(prev => ({ ...prev, identity: opt.value }));
+                          updateFilters(prev => ({ ...prev, identity: opt.value }));
                           setIdentityDropdownOpen(false);
                         }}
                       >
@@ -2644,7 +2852,7 @@ function AdminPanel() {
                   <button
                     type="button"
                     className="clear-filters-btn"
-                    onClick={() => setFilters(prev => ({
+                    onClick={() => updateFilters(prev => ({
                       ...prev,
                       category: 'all',
                       status: 'all',
@@ -2814,6 +3022,19 @@ function AdminPanel() {
                 <div className="suggestions-list">
                   {isLoading && suggestions.length === 0 ? (
                     renderSuggestionsSkeleton()
+                  ) : suggestionsError && suggestions.length === 0 ? (
+                    <div className="empty suggestions-error-state">
+                      <IconAlertTriangle size={28} />
+                      <p>{suggestionsError}</p>
+                      <button
+                        type="button"
+                        className="retry-fetch-btn"
+                        onClick={() => fetchSuggestions()}
+                      >
+                        <IconRefresh size={15} />
+                        <span>Retry</span>
+                      </button>
+                    </div>
                   ) : suggestions.length === 0 ? (
                     <div className="empty">No suggestions found</div>
                   ) : (
@@ -2853,9 +3074,11 @@ function AdminPanel() {
                               </span>
                             </label>
                           )}
-                          {unread && <span className="unread-dot" />}
                           <div className="card-header">
-                            <span className="tracking-code">{suggestion.trackingCode}</span>
+                            <span className="tracking-code-wrap">
+                              {unread && <span className="unread-dot" aria-label="Unread suggestion" />}
+                              <span className="tracking-code">{suggestion.trackingCode}</span>
+                            </span>
                             <span
                               className="priority-badge"
                               style={{
@@ -2967,7 +3190,16 @@ function AdminPanel() {
                   )}
                 </div>
 
-                {/* Detail Panel - Modal on Mobile */}
+                {/* Detail Panel - Modal on Mobile, Placeholder on Desktop when none selected */}
+                {!selectedSuggestion && (
+                  <div className="detail-empty-state">
+                    <div className="detail-empty-icon">
+                      <IconInbox size={32} />
+                    </div>
+                    <h3>Select a suggestion</h3>
+                    <p>Choose any item from the list to inspect full details, review evidence, and update its status or priority.</p>
+                  </div>
+                )}
                 {selectedSuggestion && (
                   <>
                     <div className="detail-overlay" onClick={() => setSelectedSuggestion(null)} />
@@ -3414,7 +3646,7 @@ function AdminPanel() {
                     className={`quick-chip ${activityCategoryFilter === chip.id ? 'active' : ''}`}
                     onClick={() => {
                       setActivityCategoryFilter(chip.id);
-                      setActivityFilters(prev => ({ ...prev, action: chip.actions }));
+                      updateActivityFilters(prev => ({ ...prev, action: chip.actions }));
                     }}
                   >
                     {chip.icon}
@@ -3438,7 +3670,7 @@ function AdminPanel() {
                         <div
                           key={admin._id}
                           className={`breakdown-card ${isSelected ? 'active' : ''}`}
-                          onClick={() => setActivityFilters(prev => ({
+                          onClick={() => updateActivityFilters(prev => ({
                             ...prev,
                             adminRole: prev.adminRole === admin._id ? 'all' : admin._id
                           }))}
@@ -3482,13 +3714,13 @@ function AdminPanel() {
                     type="text"
                     placeholder="Search tracking code (#TRK-XXXX) or report title..."
                     value={activityFilters.search}
-                    onChange={(e) => setActivityFilters(prev => ({ ...prev, search: e.target.value }))}
+                    onChange={(e) => updateActivityFilters(prev => ({ ...prev, search: e.target.value }))}
                   />
                   {activityFilters.search && (
                     <button
                       className="search-clear"
                       onClick={() => {
-                        setActivityFilters(prev => ({ ...prev, search: '' }));
+                        updateActivityFilters(prev => ({ ...prev, search: '' }));
                       }}
                       title="Clear search"
                     >
@@ -3500,7 +3732,7 @@ function AdminPanel() {
                 <div className="filter-group">
                   <select
                     value={activityFilters.adminRole}
-                    onChange={(e) => setActivityFilters(prev => ({ ...prev, adminRole: e.target.value }))}
+                    onChange={(e) => updateActivityFilters(prev => ({ ...prev, adminRole: e.target.value }))}
                     className="activity-filter-select"
                   >
                     <option value="all">All Officers</option>
@@ -3513,7 +3745,7 @@ function AdminPanel() {
                   <select
                     value={activityFilters.action}
                     onChange={(e) => {
-                      setActivityFilters(prev => ({ ...prev, action: e.target.value }));
+                      updateActivityFilters(prev => ({ ...prev, action: e.target.value }));
                       setActivityCategoryFilter('all');
                     }}
                     className="activity-filter-select"
@@ -3565,7 +3797,7 @@ function AdminPanel() {
                                   setActivityTempDateTo(activityFilters.dateTo);
                                   setActivityDateModalOpen(true);
                                 } else {
-                                  setActivityFilters(prev => ({ ...prev, datePreset: preset.value, dateFrom: '', dateTo: '' }));
+                                  updateActivityFilters(prev => ({ ...prev, datePreset: preset.value, dateFrom: '', dateTo: '' }));
                                 }
                                 setActivityDateDropdownOpen(false);
                               }}
@@ -3590,9 +3822,8 @@ function AdminPanel() {
 
               {/* Activity Date Range Modal */}
               {activityDateModalOpen && (
-                <>
-                  <div className="date-modal-overlay" onClick={() => setActivityDateModalOpen(false)} />
-                  <div className="date-range-modal">
+                <div className="date-modal-overlay" onClick={() => setActivityDateModalOpen(false)}>
+                  <div className="date-range-modal" onClick={(e) => e.stopPropagation()}>
                     <div className="date-modal-header">
                       <h3>
                         <IconCalendar size={22} />
@@ -3713,7 +3944,7 @@ function AdminPanel() {
                         className="apply-btn"
                         disabled={!activityTempDateFrom && !activityTempDateTo}
                         onClick={() => {
-                          setActivityFilters(prev => ({
+                          updateActivityFilters(prev => ({
                             ...prev,
                             datePreset: 'custom',
                             dateFrom: activityTempDateFrom,
@@ -3726,7 +3957,7 @@ function AdminPanel() {
                       </button>
                     </div>
                   </div>
-                </>
+                </div>
               )}
 
               {/* Feed Content: Timeline Mode vs Table Mode */}
@@ -4020,6 +4251,21 @@ function AdminPanel() {
                 </div>
               )}
             </div>
+          )}
+
+          {/* Settings & Two-Factor Security Tab */}
+          {activeTab === 'settings' && (
+            <AdminSettings
+              adminInfo={adminInfo}
+              soundEnabled={soundEnabled}
+              onToggleSound={(val) => setSoundEnabled(Boolean(val))}
+              onPlayTestChime={playNotificationChime}
+              darkMode={darkMode}
+              onToggleDarkMode={(val) => setDarkMode(Boolean(val))}
+              adminFetch={adminFetch}
+              showNotification={showNotification}
+              onTwoFactorStatusChange={handleTwoFactorStatusChange}
+            />
           )}
         </main>
 
@@ -4540,114 +4786,6 @@ function AdminPanel() {
                   <IconExternalLink size={16} />
                   Open Full Resolution
                 </a>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* 6. Custom Date Range Filter Modal */}
-        {dateRangeModalOpen && (
-          <div className="date-modal-overlay" onClick={() => setDateRangeModalOpen(false)}>
-            <div className="date-range-modal" onClick={(e) => e.stopPropagation()}>
-              <div className="date-modal-header">
-                <h3>
-                  <IconCalendar size={20} />
-                  <span>Custom Date Range Filter</span>
-                </h3>
-                <button className="close-modal-btn" onClick={() => setDateRangeModalOpen(false)}>
-                  <IconX size={18} />
-                </button>
-              </div>
-              <div className="date-modal-body">
-                <div className="date-range-visual">
-                  <div className={`date-picker-card ${tempDateFrom ? 'has-date' : ''}`}>
-                    <div className="date-card-header">
-                      <span className="date-label">START DATE</span>
-                      <div className="date-icon"><IconCalendar size={16} /></div>
-                    </div>
-                    <input
-                      type="date"
-                      value={tempDateFrom}
-                      onChange={(e) => setTempDateFrom(e.target.value)}
-                    />
-                    <div className="date-preview">
-                      {tempDateFrom ? (
-                        <>
-                          <span className="day">{new Date(tempDateFrom).getDate()}</span>
-                          <span className="month-year">
-                            {new Date(tempDateFrom).toLocaleDateString('en-US', { month: 'short', year: 'numeric' })}
-                          </span>
-                        </>
-                      ) : (
-                        <span className="placeholder">Pick start date</span>
-                      )}
-                    </div>
-                  </div>
-
-                  <div className="date-connection">
-                    <div className="connection-line">
-                      <div className={`line-fill ${tempDateFrom && tempDateTo ? 'active' : ''}`} />
-                    </div>
-                    <div className={`connection-icon ${tempDateFrom && tempDateTo ? 'active' : ''}`}>
-                      <IconCalendar size={18} />
-                    </div>
-                  </div>
-
-                  <div className={`date-picker-card ${tempDateTo ? 'has-date' : ''}`}>
-                    <div className="date-card-header">
-                      <span className="date-label">END DATE</span>
-                      <div className="date-icon"><IconCalendar size={16} /></div>
-                    </div>
-                    <input
-                      type="date"
-                      value={tempDateTo}
-                      onChange={(e) => setTempDateTo(e.target.value)}
-                    />
-                    <div className="date-preview">
-                      {tempDateTo ? (
-                        <>
-                          <span className="day">{new Date(tempDateTo).getDate()}</span>
-                          <span className="month-year">
-                            {new Date(tempDateTo).toLocaleDateString('en-US', { month: 'short', year: 'numeric' })}
-                          </span>
-                        </>
-                      ) : (
-                        <span className="placeholder">Pick end date</span>
-                      )}
-                    </div>
-                  </div>
-                </div>
-              </div>
-              <div className="date-modal-footer">
-                <button
-                  type="button"
-                  className="clear-btn"
-                  onClick={() => {
-                    setTempDateFrom('');
-                    setTempDateTo('');
-                    setFilters(prev => ({ ...prev, datePreset: 'all', dateFrom: '', dateTo: '' }));
-                    setDateRangeModalOpen(false);
-                  }}
-                >
-                  Reset to All Time
-                </button>
-                <button
-                  type="button"
-                  className="apply-btn"
-                  onClick={() => {
-                    if (tempDateFrom || tempDateTo) {
-                      setFilters(prev => ({
-                        ...prev,
-                        datePreset: 'custom',
-                        dateFrom: tempDateFrom ? `${tempDateFrom}T00:00:00.000Z` : '',
-                        dateTo: tempDateTo ? `${tempDateTo}T23:59:59.999Z` : ''
-                      }));
-                    }
-                    setDateRangeModalOpen(false);
-                  }}
-                >
-                  Apply Filter
-                </button>
               </div>
             </div>
           </div>
