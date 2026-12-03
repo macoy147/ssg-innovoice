@@ -1,5 +1,5 @@
 // Service Worker for SSG InnoVoice PWA
-const CACHE_NAME = 'ssg-innovoice-v1';
+const CACHE_NAME = 'ssg-innovoice-v2';
 const urlsToCache = [
   '/',
   '/index.html',
@@ -41,44 +41,45 @@ self.addEventListener('activate', (event) => {
   self.clients.claim();
 });
 
-// Fetch event - network first, fallback to cache
+// Fetch event - network first for same-origin assets only, safe cache fallback
 self.addEventListener('fetch', (event) => {
   // Skip non-GET requests
   if (event.request.method !== 'GET') return;
-  
-  // Skip API requests (always fetch from network)
-  if (event.request.url.includes('/api/')) {
+
+  const requestUrl = new URL(event.request.url);
+
+  // Never intercept cross-origin requests (Google OAuth / GSI, Render API, Cloudinary, Fonts)
+  if (requestUrl.origin !== self.location.origin) {
+    return;
+  }
+
+  // Skip API requests
+  if (requestUrl.pathname.startsWith('/api/')) {
     return;
   }
 
   event.respondWith(
     fetch(event.request)
       .then((response) => {
-        // Clone the response
-        const responseClone = response.clone();
-        
-        // Cache successful responses
-        if (response.status === 200) {
-          caches.open(CACHE_NAME)
-            .then((cache) => {
-              cache.put(event.request, responseClone);
-            });
+        // Only cache clean basic same-origin 200 responses
+        if (response && response.status === 200 && response.type === 'basic') {
+          const responseClone = response.clone();
+          caches.open(CACHE_NAME).then((cache) => {
+            cache.put(event.request, responseClone).catch(() => {});
+          });
         }
-        
         return response;
       })
-      .catch(() => {
-        // Network failed, try cache
-        return caches.match(event.request)
-          .then((response) => {
-            if (response) {
-              return response;
-            }
-            // Return offline page for navigation requests
-            if (event.request.mode === 'navigate') {
-              return caches.match('/');
-            }
-          });
+      .catch(async () => {
+        const cached = await caches.match(event.request);
+        if (cached) return cached;
+
+        if (event.request.mode === 'navigate') {
+          const fallback = (await caches.match('/index.html')) || (await caches.match('/'));
+          if (fallback) return fallback;
+        }
+
+        return new Response('Offline', { status: 503, statusText: 'Service Unavailable' });
       })
   );
 });
