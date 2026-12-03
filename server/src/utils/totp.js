@@ -3,16 +3,27 @@ import crypto from 'crypto';
 const BASE32_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
 const EPHEMERAL_FALLBACK_KEY = crypto.randomBytes(32).toString('hex');
 
-function getEncryptionKey() {
-  const material =
-    process.env.TWO_FACTOR_ENCRYPTION_KEY ||
-    process.env.JWT_SECRET ||
-    process.env.SESSION_SECRET ||
-    (process.env.NODE_ENV === 'production'
-      ? (() => { throw new Error('FATAL SECURITY ERROR: TWO_FACTOR_ENCRYPTION_KEY, JWT_SECRET, or SESSION_SECRET must be set in production.'); })()
-      : EPHEMERAL_FALLBACK_KEY);
+function getCandidateEncryptionKeys() {
+  const rawMaterials = [
+    process.env.TWO_FACTOR_ENCRYPTION_KEY,
+    process.env.JWT_SECRET,
+    process.env.SESSION_SECRET
+  ].filter(Boolean);
 
-  return crypto.createHash('sha256').update(String(material)).digest();
+  if (rawMaterials.length === 0) {
+    if (process.env.NODE_ENV === 'production') {
+      throw new Error('FATAL SECURITY ERROR: TWO_FACTOR_ENCRYPTION_KEY, JWT_SECRET, or SESSION_SECRET must be set in production.');
+    }
+    rawMaterials.push(EPHEMERAL_FALLBACK_KEY);
+  }
+
+  return Array.from(new Set(rawMaterials)).map((material) =>
+    crypto.createHash('sha256').update(String(material)).digest()
+  );
+}
+
+function getEncryptionKey() {
+  return getCandidateEncryptionKeys()[0];
 }
 
 export function base32Encode(buffer) {
@@ -137,14 +148,23 @@ export function decryptSecret(payload) {
   const parts = String(payload).split(':');
   if (parts.length !== 3) return null;
   const [ivHex, authTagHex, encryptedHex] = parts;
-  const key = getEncryptionKey();
-  const decipher = crypto.createDecipheriv('aes-256-gcm', key, Buffer.from(ivHex, 'hex'));
-  decipher.setAuthTag(Buffer.from(authTagHex, 'hex'));
-  const decrypted = Buffer.concat([
-    decipher.update(Buffer.from(encryptedHex, 'hex')),
-    decipher.final()
-  ]);
-  return decrypted.toString('utf8');
+
+  const iv = Buffer.from(ivHex, 'hex');
+  const authTag = Buffer.from(authTagHex, 'hex');
+  const encrypted = Buffer.from(encryptedHex, 'hex');
+
+  for (const key of getCandidateEncryptionKeys()) {
+    try {
+      const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv);
+      decipher.setAuthTag(authTag);
+      const decrypted = Buffer.concat([decipher.update(encrypted), decipher.final()]);
+      return decrypted.toString('utf8');
+    } catch {
+      // Try next candidate key if rotated/fallback
+    }
+  }
+
+  return null;
 }
 
 /**

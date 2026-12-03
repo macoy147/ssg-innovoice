@@ -451,7 +451,18 @@ class TwoFactorService {
     // 2. Method-specific verification
     if (security.twoFactorMethod === 'totp') {
       const secret = decryptSecret(security.totpSecretEncrypted);
-      if (secret && verifyTotpCode(secret, trimmed, 1)) {
+      if (!secret) {
+        // Still allow an all-numeric 8-char backup code if TOTP encryption key changed across environments
+        if (stripped.length === 8 && this.consumeBackupCode(security, stripped)) {
+          return { valid: true, usedBackupCode: true };
+        }
+        return {
+          valid: false,
+          usedBackupCode: false,
+          message: 'Your Google Authenticator key was created under a different server secret (e.g. localhost vs Render). Sign in with a recovery backup code and reconfigure Authenticator in Settings, or match JWT_SECRET / TWO_FACTOR_ENCRYPTION_KEY on both servers.'
+        };
+      }
+      if (verifyTotpCode(secret, trimmed, 1)) {
         return { valid: true, usedBackupCode: false };
       }
       // Fallback: check if they entered an all-numeric backup code
