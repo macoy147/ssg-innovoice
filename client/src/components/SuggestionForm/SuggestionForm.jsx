@@ -26,15 +26,15 @@ import {
   IconScale,
   IconUsers,
   IconActivity,
-  IconAlertTriangle,
-  IconHelpCircle
+  IconAlertTriangle
 } from '@tabler/icons-react';
 import './SuggestionForm.scss';
 import TrackSuggestion from '../TrackSuggestion/TrackSuggestion';
 import QRCodeModal from '../QRCodeModal/QRCodeModal';
 import StudentNavbar from '../StudentNavbar/StudentNavbar';
 import MyReportsModal from '../MyReportsModal/MyReportsModal';
-import UserGuideModal from '../UserGuideModal/UserGuideModal';
+import OnboardingTour, { TOUR_STORAGE_KEY } from '../OnboardingTour/OnboardingTour';
+import InteractiveBackdrop from '../InteractiveBackdrop/InteractiveBackdrop';
 import { useStudentAuth } from '../../context/StudentAuthContext';
 import { useBodyScrollLock } from '../../utils/scrollLock';
 import API_URL from '../../config/api';
@@ -167,8 +167,23 @@ const SuggestionForm = () => {
   const [isQRModalOpen, setIsQRModalOpen] = useState(false);
   const [isGuideModalOpen, setIsGuideModalOpen] = useState(false);
 
-  // Lock background scrolling whenever any user-side modal is active
-  useBodyScrollLock(Boolean(isTrackModalOpen || isQRModalOpen || isAboutModalOpen || isMyReportsOpen || isGuideModalOpen));
+  // Lock background scrolling whenever any user-side modal is active (OnboardingTour manages its own lock)
+  useBodyScrollLock(Boolean(isTrackModalOpen || isQRModalOpen || isAboutModalOpen || isMyReportsOpen));
+
+  // Auto-launch first-time interactive onboarding overlay once per browser
+  useEffect(() => {
+    try {
+      const hasSeenTour = localStorage.getItem(TOUR_STORAGE_KEY);
+      if (!hasSeenTour) {
+        const timer = setTimeout(() => {
+          setIsGuideModalOpen(true);
+        }, 450);
+        return () => clearTimeout(timer);
+      }
+    } catch {
+      // Ignore storage access errors in restricted browsers
+    }
+  }, []);
   const [imageFile, setImageFile] = useState(null);
   const [imagePreview, setImagePreview] = useState(null);
   const [isDragging, setIsDragging] = useState(false);
@@ -188,10 +203,34 @@ const SuggestionForm = () => {
   });
 
   const categories = [
-    { value: 'academic', label: 'Academic Services', Icon: IconSchool, description: 'Curriculum, teaching methods, learning resources, classroom facilities' },
-    { value: 'administrative', label: 'Administrative Matters', Icon: IconBuildingBank, description: 'Policies, procedures, enrollment, records, campus facilities' },
-    { value: 'extracurricular', label: 'Extracurricular Activities', Icon: IconUsersGroup, description: 'Events, student organizations, sports, clubs, activities' },
-    { value: 'general', label: 'General Improvements', Icon: IconBulb, description: 'Overall campus life, welfare, safety, and other concerns' }
+    {
+      value: 'academic',
+      label: 'Academic Services',
+      Icon: IconSchool,
+      description: 'Curriculum, teaching methods, learning resources, classroom facilities',
+      routing: 'Reviewed with Academic Affairs & Faculty Coordination for classroom and instructional improvements.'
+    },
+    {
+      value: 'administrative',
+      label: 'Administrative Matters',
+      Icon: IconBuildingBank,
+      description: 'Policies, procedures, enrollment, records, campus facilities',
+      routing: 'Endorsed to Campus Maintenance, Registrar, or Administrative Offices for timely resolution.'
+    },
+    {
+      value: 'extracurricular',
+      label: 'Extracurricular Activities',
+      Icon: IconUsersGroup,
+      description: 'Events, student organizations, sports, clubs, activities',
+      routing: 'Coordinated with SSG Student Activities, Clubs, and Campus Event Committees.'
+    },
+    {
+      value: 'general',
+      label: 'General Improvements',
+      Icon: IconBulb,
+      description: 'Overall campus life, welfare, safety, and other concerns',
+      routing: 'Handled by the SSG Welfare & Safety Committee; urgent hazards are prioritized immediately.'
+    }
   ];
 
   const yearLevels = ['1st Year', '2nd Year', '3rd Year', '4th Year'];
@@ -525,6 +564,8 @@ const SuggestionForm = () => {
 
   return (
     <div className="suggestion-app-wrapper">
+      <InteractiveBackdrop />
+
       {/* Top Navbar */}
       <StudentNavbar
         onOpenTrack={() => {
@@ -537,68 +578,200 @@ const SuggestionForm = () => {
       />
 
       <div className="suggestion-form-container">
+        <form onSubmit={handleSubmit} className="suggestion-form" data-tour="form-card">
+          {/* Left Institutional Rail (Desktop Split-Panel Anchor) */}
+          <aside className="form-sidebar" aria-label="Submission progress and context">
+            <div className="sidebar-top">
+              <span className="sidebar-eyebrow">Student Feedback Desk</span>
+              <h2 className="sidebar-heading">Share ideas that shape campus life.</h2>
+            </div>
 
-        {/* Portal Hero Banner */}
-        <motion.div
-          className="portal-hero-banner"
-          initial={{ opacity: 0, y: -15 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.4 }}
-        >
-          <div className="hero-badge">
-            <span className="pulse-dot"></span>
-            <span>Student Suggestion Portal • S. 2025–2026</span>
-          </div>
-          <h2 className="hero-heading">Share Your Voice & Help Improve CTU-DB</h2>
-          <p className="hero-description">
-            Submit academic suggestions, report campus maintenance, or propose student welfare initiatives. Submissions can be made 100% anonymously.
-          </p>
-        </motion.div>
+            {/* Vertical Stepper Timeline */}
+            <nav className="sidebar-stepper" aria-label="Submission steps">
+              {[
+                {
+                  num: 1,
+                  label: 'Category',
+                  sub: step > 1 && formData.category
+                    ? categories.find(c => c.value === formData.category)?.label
+                    : 'Choose a campus area'
+                },
+                {
+                  num: 2,
+                  label: 'Details',
+                  sub: step > 2 ? 'Description & proof ready' : 'Describe & attach proof'
+                },
+                {
+                  num: 3,
+                  label: 'Privacy & Submit',
+                  sub: step === 3
+                    ? (isAnonymous ? 'Anonymous mode active' : 'With contact details')
+                    : (step === 4 ? 'Submitted to SSG' : 'Anonymous or identified')
+                }
+              ].map((item, idx) => {
+                const isActive = step === item.num;
+                const isCompleted = step > item.num;
+                const canJump = step < 4 && isCompleted;
+                return (
+                  <button
+                    key={item.num}
+                    type="button"
+                    className={`v-step ${isActive ? 'active' : ''} ${isCompleted ? 'completed' : ''}`}
+                    onClick={() => {
+                      if (canJump) setStep(item.num);
+                    }}
+                    disabled={!canJump}
+                    aria-current={isActive ? 'step' : undefined}
+                  >
+                    <div className="v-step-indicator">
+                      <span className="v-step-circle">
+                        {isCompleted ? <IconCheck size={12} strokeWidth={3} /> : `0${item.num}`}
+                      </span>
+                      {idx < 2 && <span className={`v-step-line ${isCompleted ? 'filled' : ''}`} />}
+                    </div>
+                    <div className="v-step-meta">
+                      <span className="v-step-title">{item.label}</span>
+                      <span className="v-step-sub">{item.sub}</span>
+                    </div>
+                  </button>
+                );
+              })}
+            </nav>
 
-        {/* Progress Indicator */}
-        {step < 4 && (
-          <div className="progress-wrapper">
-            <motion.div
-              className="progress-steps"
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              transition={{ delay: 0.2 }}
-            >
-              {[1, 2, 3].map((num) => (
-                <div key={num} className="step-wrapper">
-                  <div className={`step ${step >= num ? 'active' : ''} ${step > num ? 'completed' : ''}`}>
-                    <div className="step-number">
-                      {step > num ? '✓' : num}
+            {/* Dynamic Step-Aware Context Card */}
+            <div className="sidebar-context-card">
+              {step === 1 && (() => {
+                const activeCat = categories.find(c => c.value === formData.category);
+                if (activeCat) {
+                  const ActiveIcon = activeCat.Icon;
+                  return (
+                    <>
+                      <div className="context-card-header">
+                        <ActiveIcon size={15} />
+                        <span>{activeCat.label}</span>
+                      </div>
+                      <p className="context-card-body">{activeCat.routing}</p>
+                    </>
+                  );
+                }
+                return (
+                  <>
+                    <div className="context-card-header">
+                      <IconSparkles size={15} />
+                      <span>Multilingual Triage</span>
                     </div>
-                    <div className="step-label">
-                      {num === 1 && 'Category'}
-                      {num === 2 && 'Details'}
-                      {num === 3 && 'Submit'}
-                    </div>
+                    <p className="context-card-body">
+                      Write in English, Tagalog, or Bisaya. Safety hazards and urgent facility repairs are automatically prioritized.
+                    </p>
+                  </>
+                );
+              })()}
+
+              {step === 2 && (
+                <>
+                  <div className="context-card-header">
+                    <IconCheck size={15} />
+                    <span>Report Readiness</span>
                   </div>
-                  {num < 3 && <div className={`step-connector ${step > num ? 'active' : ''}`} />}
-                </div>
-              ))}
-            </motion.div>
-          </div>
-        )}
+                  <ul className="readiness-list">
+                    <li className={formData.title.trim().length >= 5 ? 'ready' : ''}>
+                      <span className="check-dot">{formData.title.trim().length >= 5 ? '✓' : '·'}</span>
+                      <span>Clear title (5+ chars)</span>
+                    </li>
+                    <li className={formData.content.trim().length >= 20 ? 'ready' : ''}>
+                      <span className="check-dot">{formData.content.trim().length >= 20 ? '✓' : '·'}</span>
+                      <span>Detailed description (20+ chars)</span>
+                    </li>
+                    <li className={imagePreview ? 'ready' : ''}>
+                      <span className="check-dot">{imagePreview ? '✓' : '·'}</span>
+                      <span>Photo proof ({imagePreview ? 'Attached' : 'Optional'})</span>
+                    </li>
+                  </ul>
+                </>
+              )}
 
-        <form onSubmit={handleSubmit} className="suggestion-form">
-          {/* Step 1: Category Selection */}
-          <AnimatePresence mode="wait">
-            {step === 1 && (
-              <motion.div
-                key="step1"
-                initial={{ opacity: 0, x: 50 }}
-                animate={{ opacity: 1, x: 0 }}
-                exit={{ opacity: 0, x: -50 }}
-                transition={{ duration: 0.3 }}
-                className="form-step"
-              >
-                <div className="step-header">
-                  <h2>What's your suggestion about?</h2>
-                  <p>Select the category that best describes your feedback</p>
+              {step === 3 && (
+                <>
+                  <div className="context-card-header">
+                    {isAnonymous ? <IconShieldLock size={15} /> : <IconUserCheck size={15} />}
+                    <span>{isAnonymous ? 'Zero-Knowledge Privacy' : 'Direct Officer Follow-Up'}</span>
+                  </div>
+                  <p className="context-card-body">
+                    {isAnonymous
+                      ? 'Your name, email, and student ID are never stored or visible to SSG officers. Track status anytime with your SSG code.'
+                      : 'Your contact details allow the Feedback Committee to coordinate updates directly alongside your SSG tracking code.'}
+                  </p>
+                </>
+              )}
+
+              {step === 4 && (
+                <>
+                  <div className="context-card-header">
+                    <IconActivity size={15} />
+                    <span>What Happens Next</span>
+                  </div>
+                  <p className="context-card-body">
+                    Your report is queued for committee review. Use your <strong>SSG</strong> tracking code anytime to view official remarks and progress.
+                  </p>
+                </>
+              )}
+            </div>
+          </aside>
+
+          {/* Right Action Workspace */}
+          <div className="form-main-pane">
+            {/* Compact Horizontal Stepper (Mobile / Tablet only) */}
+            {step < 4 && (
+              <div className="form-stepper-bar" role="navigation" aria-label="Submission progress">
+                <div className="stepper-track">
+                  {[
+                    { num: 1, label: 'Category' },
+                    { num: 2, label: 'Details' },
+                    { num: 3, label: 'Submit' }
+                  ].map((item) => {
+                    const isActive = step === item.num;
+                    const isCompleted = step > item.num;
+                    return (
+                      <button
+                        key={item.num}
+                        type="button"
+                        className={`stepper-item ${isActive ? 'active' : ''} ${isCompleted ? 'completed' : ''}`}
+                        onClick={() => {
+                          if (isCompleted) setStep(item.num);
+                        }}
+                        disabled={!isCompleted && !isActive}
+                        aria-current={isActive ? 'step' : undefined}
+                      >
+                        <span className="stepper-index">
+                          {isCompleted ? <IconCheck size={12} strokeWidth={3} /> : `0${item.num}`}
+                        </span>
+                        <span className="stepper-label">{item.label}</span>
+                      </button>
+                    );
+                  })}
                 </div>
+                <span className="stepper-counter">Step {step} of 3</span>
+              </div>
+            )}
+
+            <div className="form-step-body">
+              {/* Step 1: Category Selection */}
+              <AnimatePresence mode="wait">
+                {step === 1 && (
+                  <motion.div
+                    key="step1"
+                    initial={{ opacity: 0, x: 14 }}
+                    animate={{ opacity: 1, x: 0 }}
+                    exit={{ opacity: 0, x: -14 }}
+                    transition={{ duration: 0.18 }}
+                    className="form-step"
+                  >
+                    <div className="step-body-content step-body-category">
+                      <div className="step-header">
+                        <span className="step-kicker">Step 1 of 3</span>
+                        <h2>What's your suggestion about?</h2>
+                        <p>Select the category that best describes your feedback</p>
+                      </div>
 
                 {/* Step 1 Compact Inline Validation Message (Minimal Enterprise UI) */}
                 <AnimatePresence>
@@ -623,15 +796,12 @@ const SuggestionForm = () => {
                   )}
                 </AnimatePresence>
 
-                <div className={`category-grid ${errors.category ? 'has-error' : ''}`}>
+                <div className={`category-grid ${errors.category ? 'has-error' : ''}`} data-tour="category-grid">
                   {categories.map((cat, index) => {
                     const CatIcon = cat.Icon;
                     return (
-                      <motion.div
+                      <div
                         key={cat.value}
-                        initial={{ opacity: 0, y: 15 }}
-                        animate={{ opacity: 1, y: 0 }}
-                        transition={{ delay: index * 0.05 }}
                         className={`category-card ${formData.category === cat.value ? 'selected' : ''}`}
                         role="button"
                         tabIndex={0}
@@ -666,57 +836,66 @@ const SuggestionForm = () => {
                           <p>{cat.description}</p>
                         </div>
                         <div className="selection-indicator">
-                          <IconCheck size={13} strokeWidth={3} className="checkmark" />
+                          <IconCheck size={12} strokeWidth={3} className="checkmark" />
                         </div>
-                      </motion.div>
+                      </div>
                     );
                   })}
                 </div>
 
-                <div className="form-actions">
-                  <div></div>
-                  <button type="button" onClick={nextStep} className="btn btn-primary">
-                    Continue
-                    <IconArrowRight size={16} className="btn-icon" />
-                  </button>
-                </div>
-              </motion.div>
-            )}
+                  </div>
+
+                  <div className="form-actions">
+                    <span className="actions-privacy-note">
+                      <IconShieldLock size={14} />
+                      <span>Anonymous submission available on Step 3</span>
+                    </span>
+                    <button type="button" onClick={nextStep} className="btn btn-primary">
+                      Continue
+                      <IconArrowRight size={16} className="btn-icon" />
+                    </button>
+                  </div>
+                </motion.div>
+              )}
 
             {/* Step 2: Suggestion Details */}
             {step === 2 && (
               <motion.div
                 key="step2"
-                initial={{ opacity: 0, x: 50 }}
+                initial={{ opacity: 0, x: 14 }}
                 animate={{ opacity: 1, x: 0 }}
-                exit={{ opacity: 0, x: -50 }}
-                transition={{ duration: 0.3 }}
+                exit={{ opacity: 0, x: -14 }}
+                transition={{ duration: 0.18 }}
                 className="form-step"
               >
-                <div className="step-header">
-                  <h2>Share your suggestion</h2>
-                  <p>Provide details about your idea or feedback</p>
-                </div>
+                <div className="step-body-content">
+                  <div className="step-header step-header-row">
+                    <div>
+                      <span className="step-kicker">Step 2 of 3</span>
+                      <h2>Share your suggestion</h2>
+                      <p>Provide clear details about your idea or campus concern</p>
+                    </div>
 
-                <div className="selected-category-badge">
-                  {(() => {
-                    const selectedCat = categories.find(c => c.value === formData.category);
-                    const SelectedIcon = selectedCat?.Icon || IconBulb;
-                    return (
-                      <>
-                        <span className="badge-icon">
-                          <SelectedIcon size={16} />
-                        </span>
-                        <span className="badge-text">
-                          {selectedCat?.label}
-                        </span>
-                      </>
-                    );
-                  })()}
-                  <button type="button" className="change-btn" onClick={() => setStep(1)}>
-                    Change
-                  </button>
-                </div>
+                    <div className="selected-category-badge">
+                      {(() => {
+                        const selectedCat = categories.find(c => c.value === formData.category);
+                        const SelectedIcon = selectedCat?.Icon || IconBulb;
+                        return (
+                          <>
+                            <span className="badge-icon">
+                              <SelectedIcon size={15} />
+                            </span>
+                            <span className="badge-text">
+                              {selectedCat?.label}
+                            </span>
+                          </>
+                        );
+                      })()}
+                      <button type="button" className="change-btn" onClick={() => setStep(1)}>
+                        Change
+                      </button>
+                    </div>
+                  </div>
 
                 {/* Step 2 Compact Inline Validation Message (Minimal Enterprise UI) */}
                 <AnimatePresence>
@@ -775,7 +954,7 @@ const SuggestionForm = () => {
                     value={formData.content}
                     onChange={handleInputChange}
                     placeholder="Describe your suggestion in detail. What is the issue or opportunity? How would your suggestion help? Who would benefit from this change?"
-                    rows="4"
+                    rows="3"
                     maxLength="2000"
                     className={errors.content ? 'error' : ''}
                   />
@@ -792,9 +971,8 @@ const SuggestionForm = () => {
                 {/* Photo Attachment Section */}
                 <div className={`form-group photo-upload-section ${errors.photo ? 'has-error' : ''}`}>
                   <label htmlFor="photo-input">
-                    Attach Photo <span className="optional">(optional)</span>
+                    Attach Photo <span className="optional">(optional, max 2MB)</span>
                   </label>
-                  <p className="photo-hint">Add a photo to support your suggestion (max 2MB)</p>
 
                   {!imagePreview ? (
                     <>
@@ -813,10 +991,12 @@ const SuggestionForm = () => {
                         />
                         <label htmlFor="photo-input" className="photo-upload-label">
                           <div className="upload-icon">
-                            <IconPhotoPlus size={26} />
+                            <IconPhotoPlus size={20} />
                           </div>
-                          <span className="upload-text">Click to upload photo evidence</span>
-                          <span className="upload-formats">JPEG, PNG, GIF, WebP • Max 2MB</span>
+                          <div className="upload-copy">
+                            <span className="upload-text">Click or drag to upload photo evidence</span>
+                            <span className="upload-formats">JPEG, PNG, GIF, or WebP · up to 2MB</span>
+                          </div>
                         </label>
                       </div>
                       {errors.photo && (
@@ -846,6 +1026,7 @@ const SuggestionForm = () => {
                       </div>
                     </div>
                   )}
+                  </div>
                 </div>
 
                 <div className="form-actions">
@@ -865,16 +1046,18 @@ const SuggestionForm = () => {
             {step === 3 && (
               <motion.div
                 key="step3"
-                initial={{ opacity: 0, x: 50 }}
+                initial={{ opacity: 0, x: 14 }}
                 animate={{ opacity: 1, x: 0 }}
-                exit={{ opacity: 0, x: -50 }}
-                transition={{ duration: 0.3 }}
+                exit={{ opacity: 0, x: -14 }}
+                transition={{ duration: 0.18 }}
                 className="form-step step-submit"
               >
-                <div className="step-header">
-                  <h2>How would you like to submit?</h2>
-                  <p>Choose whether to remain anonymous or include your details</p>
-                </div>
+                <div className="step-body-content">
+                  <div className="step-header">
+                    <span className="step-kicker">Step 3 of 3</span>
+                    <h2>How would you like to submit?</h2>
+                    <p>Choose whether to remain anonymous or include your details</p>
+                  </div>
 
                 {student && (
                   <div className="logged-in-privacy-notice">
@@ -912,12 +1095,19 @@ const SuggestionForm = () => {
                   )}
                 </AnimatePresence>
 
-                <div className="submission-type-toggle">
-                  <motion.div
+                <div className="submission-type-toggle" role="radiogroup" aria-label="Submission privacy option">
+                  <div
                     className={`toggle-option ${isAnonymous ? 'active' : ''}`}
+                    role="radio"
+                    aria-checked={isAnonymous}
+                    tabIndex={0}
                     onClick={handleSelectAnonymous}
-                    whileHover={{ scale: 1.01 }}
-                    whileTap={{ scale: 0.99 }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        handleSelectAnonymous();
+                      }
+                    }}
                   >
                     <div className="option-icon">
                       <IconShieldLock size={20} />
@@ -929,13 +1119,20 @@ const SuggestionForm = () => {
                     <div className="option-radio">
                       <div className="radio-dot"></div>
                     </div>
-                  </motion.div>
+                  </div>
 
-                  <motion.div
+                  <div
                     className={`toggle-option ${!isAnonymous ? 'active' : ''}`}
+                    role="radio"
+                    aria-checked={!isAnonymous}
+                    tabIndex={0}
                     onClick={handleSelectIncludeDetails}
-                    whileHover={{ scale: 1.01 }}
-                    whileTap={{ scale: 0.99 }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        handleSelectIncludeDetails();
+                      }
+                    }}
                   >
                     <div className="option-icon">
                       <IconUserCheck size={20} />
@@ -947,7 +1144,7 @@ const SuggestionForm = () => {
                     <div className="option-radio">
                       <div className="radio-dot"></div>
                     </div>
-                  </motion.div>
+                  </div>
                 </div>
 
                 <AnimatePresence>
@@ -1120,6 +1317,7 @@ const SuggestionForm = () => {
                       )}
                     </span>
                   </div>
+                  </div>
                 </div>
 
                 <div className="form-actions">
@@ -1275,21 +1473,18 @@ const SuggestionForm = () => {
                     Submit Another Suggestion
                   </button>
                 </motion.div>
-              </motion.div>
-            )}
-          </AnimatePresence>
+                </motion.div>
+              )}
+            </AnimatePresence>
+            </div>
+          </div>
         </form>
 
         {/* Footer */}
-        <motion.footer
-          className="form-footer"
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          transition={{ delay: 0.4 }}
-        >
-          <p className="footer-org">Supreme Student Government • Cebu Technological University - Daanbantayan Campus</p>
-          <p className="footer-resolution">SSG Resolution No. 031, Series of 2025–2026 • Feedback & Suggestions Committee</p>
-        </motion.footer>
+        <footer className="form-footer">
+          <p className="footer-org">Supreme Student Government · Cebu Technological University – Daanbantayan Campus</p>
+          <p className="footer-resolution">SSG Resolution No. 031, Series of 2025–2026 · Feedback & Suggestions Committee</p>
+        </footer>
 
         {/* My Reports Modal */}
         <MyReportsModal
@@ -1424,14 +1619,12 @@ const SuggestionForm = () => {
           onClose={() => setIsQRModalOpen(false)}
         />
 
-        {/* User Guide Modal */}
-        <UserGuideModal
+        {/* First-Time & On-Demand Interactive Spotlight Guide */}
+        <OnboardingTour
           isOpen={isGuideModalOpen}
           onClose={() => setIsGuideModalOpen(false)}
-          onStartSubmitting={() => {
-            setIsGuideModalOpen(false);
-            setStep(1);
-          }}
+          isLoggedIn={Boolean(student)}
+          currentFormStep={step}
         />
       </div>
     </div>

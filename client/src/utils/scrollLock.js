@@ -21,7 +21,7 @@ export const lockBodyScroll = () => {
 
     // Compensate for scrollbar disappearance on desktop to avoid layout shift
     const scrollbarWidth = window.innerWidth - document.documentElement.clientWidth;
-    if (scrollbarWidth > 0) {
+    if (scrollbarWidth > 0 && scrollbarWidth <= 24) {
       document.body.style.paddingRight = `${scrollbarWidth}px`;
     }
 

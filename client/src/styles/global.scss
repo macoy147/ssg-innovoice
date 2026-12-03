@@ -12,10 +12,12 @@
 }
 
 html {
+  width: 100%;
+  max-width: 100%;
   font-size: 16px;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
-  background-color: #111827; // Matches bottom gradient to prevent contrast during scroll
+  background-color: #0F172A; // Clean dark slate canvas
   color: $text-secondary;
   overflow-x: hidden;
   overflow-y: auto;
@@ -125,16 +127,22 @@ a.action-btn {
 }
 
 body {
+  width: 100%;
+  max-width: 100%;
   font-family: $font-primary;
   font-size: $text-base;
   line-height: 1.6;
   color: $text-secondary;
-  background-color: #111827;
-  background-image: $gradient-hero;
+  background-color: #0B1120;
+  background-image:
+    radial-gradient(rgba(148, 163, 184, 0.09) 1px, transparent 1px),
+    linear-gradient(180deg, #0B1120 0%, #0F172A 100%);
+  background-size: 24px 24px, 100% 100%;
   background-attachment: fixed;
   margin: 0;
   padding: 0;
   min-height: 100vh;
+  overflow-x: hidden;
   -webkit-overflow-scrolling: touch;
   -webkit-text-size-adjust: 100%;
   -ms-text-size-adjust: 100%;
@@ -142,6 +150,7 @@ body {
 }
 
 #root {
+  width: 100%;
   min-height: 100vh;
   display: flex;
   flex-direction: column;

@@ -1,0 +1,79 @@
+.interactive-backdrop {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+  overflow: hidden;
+  --cursor-x: 50vw;
+  --cursor-y: 50vh;
+
+  .backdrop-grid-reveal,
+  .backdrop-dots-reveal,
+  .backdrop-spotlight {
+    position: absolute;
+    inset: 0;
+    opacity: 0;
+    transition: opacity 0.45s cubic-bezier(0.16, 1, 0.3, 1);
+    will-change: opacity;
+  }
+
+  &[data-active='true'] {
+    .backdrop-grid-reveal,
+    .backdrop-dots-reveal,
+    .backdrop-spotlight {
+      opacity: 1;
+    }
+  }
+
+  // Crisp architectural grid lines softly revealed inside cursor radius
+  .backdrop-grid-reveal {
+    background-image:
+      linear-gradient(rgba(226, 232, 240, 0.085) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(226, 232, 240, 0.085) 1px, transparent 1px);
+    background-size: 48px 48px;
+    mask-image: radial-gradient(
+      280px circle at var(--cursor-x) var(--cursor-y),
+      rgba(0, 0, 0, 1) 0%,
+      rgba(0, 0, 0, 0.45) 45%,
+      transparent 80%
+    );
+    -webkit-mask-image: radial-gradient(
+      280px circle at var(--cursor-x) var(--cursor-y),
+      rgba(0, 0, 0, 1) 0%,
+      rgba(0, 0, 0, 0.45) 45%,
+      transparent 80%
+    );
+  }
+
+  // Illuminated rose-tinted dot nodes aligned with the base 24px dot matrix
+  .backdrop-dots-reveal {
+    background-image: radial-gradient(rgba(253, 164, 175, 0.45) 1.15px, transparent 1.15px);
+    background-size: 24px 24px;
+    mask-image: radial-gradient(
+      210px circle at var(--cursor-x) var(--cursor-y),
+      rgba(0, 0, 0, 0.95) 0%,
+      rgba(0, 0, 0, 0.35) 50%,
+      transparent 82%
+    );
+    -webkit-mask-image: radial-gradient(
+      210px circle at var(--cursor-x) var(--cursor-y),
+      rgba(0, 0, 0, 0.95) 0%,
+      rgba(0, 0, 0, 0.35) 50%,
+      transparent 82%
+    );
+  }
+
+  // Subtle ambient radial sheen matching CTU burgundy & slate
+  .backdrop-spotlight {
+    background: radial-gradient(
+      420px circle at var(--cursor-x) var(--cursor-y),
+      rgba(159, 18, 57, 0.14) 0%,
+      rgba(159, 18, 57, 0.05) 42%,
+      transparent 74%
+    );
+  }
+
+  @media (prefers-reduced-motion: reduce), (hover: none) and (pointer: coarse) {
+    display: none;
+  }
+}
