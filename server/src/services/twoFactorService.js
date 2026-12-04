@@ -108,10 +108,7 @@ class TwoFactorService {
     }
 
     // 2. Signed 2FA session header / query param (for cross-origin / SSE support)
-    const sessionToken =
-      req.headers['x-admin-2fa-token'] ||
-      req.query?.twoFactorToken ||
-      null;
+    const sessionToken = req.headers['x-admin-2fa-token'] || null;
     if (sessionToken && this.verify2faSessionToken(sessionToken, email)) {
       if (req.session) {
         req.session.admin2faVerifiedEmail = email;
@@ -120,10 +117,7 @@ class TwoFactorService {
     }
 
     // 3. Trusted 7-day device token
-    const trustToken =
-      req.headers['x-admin-trust-token'] ||
-      req.query?.trustToken ||
-      null;
+    const trustToken = req.headers['x-admin-trust-token'] || null;
     if (trustToken && Array.isArray(security.trustedDevices) && security.trustedDevices.length > 0) {
       const incomingHash = hashValue(trustToken);
       const now = Date.now();

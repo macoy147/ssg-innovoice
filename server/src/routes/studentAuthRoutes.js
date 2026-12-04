@@ -7,18 +7,20 @@ import logger from '../utils/logger.js';
 
 const router = express.Router();
 
-// POST /api/auth/student/google - Login or Register with Google ID Token
+// POST /api/auth/student/google - Login or Register with Google ID Token or OAuth Access Token
 router.post('/google', async (req, res) => {
   try {
-    const { credential } = req.body;
-    if (!credential) {
+    const { credential, accessToken } = req.body;
+    if (!credential && !accessToken) {
       return res.status(400).json({
         success: false,
-        message: 'Google credential token is required'
+        message: 'Google credential or access token is required'
       });
     }
 
-    const payload = await studentAuthService.verifyGoogleToken(credential);
+    const payload = credential
+      ? await studentAuthService.verifyGoogleToken(credential)
+      : await studentAuthService.verifyGoogleAccessToken(accessToken);
     const student = await studentAuthService.getOrCreateStudent(payload);
 
     // Check if this Google user is an authorized admin

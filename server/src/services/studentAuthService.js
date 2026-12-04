@@ -101,6 +101,64 @@ class StudentAuthService {
   }
 
   /**
+   * Verify Google OAuth access token from custom sign-in button
+   * Validates audience against GOOGLE_CLIENT_ID and fetches verified userinfo profile.
+   * @param {string} accessToken
+   * @returns {Promise<{googleId: string, email: string, name: string, picture: string}>}
+   */
+  async verifyGoogleAccessToken(accessToken) {
+    if (!accessToken) {
+      throw new Error('Google access token is required');
+    }
+
+    const clientId = process.env.GOOGLE_CLIENT_ID;
+    const client = getGoogleClient();
+
+    if (!clientId || !client) {
+      logger.error('Google OAuth is not configured on server (GOOGLE_CLIENT_ID is missing in .env)');
+      throw new Error('Google OAuth is not configured on server');
+    }
+
+    try {
+      const tokenInfo = await client.getTokenInfo(accessToken);
+
+      if (!tokenInfo || tokenInfo.aud !== clientId) {
+        throw new Error('Google access token audience mismatch');
+      }
+
+      const userInfoRes = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+        },
+      });
+
+      if (!userInfoRes.ok) {
+        throw new Error(`Google userinfo request failed (${userInfoRes.status})`);
+      }
+
+      const profile = await userInfoRes.json();
+
+      if (!profile?.sub || !profile?.email) {
+        throw new Error('Invalid user profile received from Google');
+      }
+
+      if (tokenInfo.sub && tokenInfo.sub !== profile.sub) {
+        throw new Error('Google token subject mismatch');
+      }
+
+      return {
+        googleId: profile.sub,
+        email: profile.email,
+        name: profile.name || profile.email.split('@')[0],
+        picture: profile.picture || '',
+      };
+    } catch (err) {
+      logger.error('Google access token verification failed', { error: err.message });
+      throw new Error('Invalid or expired Google credential');
+    }
+  }
+
+  /**
    * Find or register student user
    */
   async getOrCreateStudent(profile) {
@@ -202,7 +260,14 @@ class StudentAuthService {
           note: bookmark?.note || (String(s.userId) === String(student._id) ? 'Submitted by me' : ''),
           createdAt: s.createdAt,
           updatedAt: s.updatedAt,
-          statusHistory: s.statusHistory || []
+          statusHistory: s.statusHistory || [],
+          satisfaction: s.satisfaction?.rating
+            ? {
+                rating: s.satisfaction.rating,
+                comment: s.satisfaction.comment || '',
+                ratedAt: s.satisfaction.ratedAt || null
+              }
+            : null
         };
       });
     } catch (err) {

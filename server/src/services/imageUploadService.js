@@ -24,13 +24,33 @@ function initializeCloudinary() {
   }
 }
 
+const BASE64_IMAGE_RE = /^data:image\/(jpeg|jpg|png|webp|gif);base64,([A-Za-z0-9+/]+={0,2})$/i;
+const MAX_IMAGE_BYTES = 5 * 1024 * 1024; // 5 MB
+
+/**
+ * Validate base64 image data URI strictly (blocks remote URLs / SSRF and non-image payloads like SVG/HTML)
+ */
+export function isValidBase64Image(input) {
+  if (typeof input !== 'string') return false;
+  const trimmed = input.trim();
+  const match = BASE64_IMAGE_RE.exec(trimmed);
+  if (!match) return false;
+  const approxBytes = Math.floor((match[2].length * 3) / 4);
+  return approxBytes > 0 && approxBytes <= MAX_IMAGE_BYTES;
+}
+
 /**
  * Upload image to Cloudinary
- * @param {string} base64Image - Base64 encoded image string
+ * @param {string} base64Image - Base64 encoded image data URI
  * @returns {Promise<{success: boolean, url?: string, error?: string}>}
  */
 export async function uploadImage(base64Image) {
   initializeCloudinary();
+
+  if (!isValidBase64Image(base64Image)) {
+    logger.warn('Rejected invalid image upload payload (expected JPEG/PNG/WebP/GIF base64 data URI)');
+    return { success: false, error: 'Invalid image format or size' };
+  }
   
   if (!process.env.CLOUDINARY_CLOUD_NAME) {
     logger.warn('Image upload skipped - Cloudinary not configured');
@@ -41,9 +61,10 @@ export async function uploadImage(base64Image) {
     logger.debug('Uploading image to Cloudinary');
     const startTime = Date.now();
     
-    const result = await cloudinary.uploader.upload(base64Image, {
+    const result = await cloudinary.uploader.upload(base64Image.trim(), {
       folder: 'ssg-innovoice',
       resource_type: 'image',
+      allowed_formats: ['jpg', 'jpeg', 'png', 'webp', 'gif'],
       transformation: [
         { width: 1200, height: 1200, crop: 'limit' },
         { quality: 'auto:good' },

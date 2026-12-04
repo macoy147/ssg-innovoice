@@ -28,9 +28,22 @@ export const createSuggestionValidator = [
     .isIn(['1st Year', '2nd Year', '3rd Year', '4th Year', ''])
     .withMessage('Invalid year level'),
   body('image')
-    .optional()
+    .optional({ values: 'falsy' })
     .isString()
     .withMessage('Image must be a string')
+    .custom((val) => {
+      const trimmed = val.trim();
+      const match = /^data:image\/(jpeg|jpg|png|webp|gif);base64,([A-Za-z0-9+/]+={0,2})$/i.exec(trimmed);
+      if (!match) {
+        throw new Error('Image must be a valid base64-encoded JPEG, PNG, WebP, or GIF data URI');
+      }
+      const base64Data = match[2];
+      const approxBytes = Math.floor((base64Data.length * 3) / 4);
+      if (approxBytes > 5 * 1024 * 1024) {
+        throw new Error('Image must be 5 MB or smaller');
+      }
+      return true;
+    })
 ];
 
 export const trackingCodeValidator = [

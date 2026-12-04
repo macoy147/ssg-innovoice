@@ -290,8 +290,7 @@ select {
     -webkit-tap-highlight-color: transparent;
   }
   
-  // Larger touch targets
-  button, 
+  // Larger touch targets for primary form/CTA controls without distorting compact icon & close buttons
   input[type="submit"],
   input[type="button"],
   .btn {

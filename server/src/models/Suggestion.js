@@ -91,6 +91,45 @@ const suggestionSchema = new mongoose.Schema({
     notes: String,
     changedBy: String
   }],
+  // Officer-only private collaboration notes (NEVER exposed in public tracking or student emails)
+  internalNotes: [{
+    content: {
+      type: String,
+      required: true,
+      trim: true,
+      maxlength: 2000
+    },
+    authorName: {
+      type: String,
+      trim: true,
+      default: 'SSG Officer'
+    },
+    authorRole: {
+      type: String,
+      trim: true,
+      default: null
+    },
+    authorLabel: {
+      type: String,
+      trim: true,
+      default: 'SSG Officer'
+    },
+    authorEmail: {
+      type: String,
+      trim: true,
+      lowercase: true,
+      default: null
+    },
+    authorPicture: {
+      type: String,
+      trim: true,
+      default: null
+    },
+    createdAt: {
+      type: Date,
+      default: Date.now
+    }
+  }],
   isRead: {
     type: Boolean,
     default: false
@@ -131,6 +170,24 @@ const suggestionSchema = new mongoose.Schema({
     trim: true,
     maxlength: 500,
     default: null
+  },
+  // 1-Click student satisfaction feedback on resolved suggestions
+  satisfaction: {
+    rating: {
+      type: String,
+      enum: ['helpful', 'not_helpful', null],
+      default: null
+    },
+    comment: {
+      type: String,
+      trim: true,
+      maxlength: 300,
+      default: ''
+    },
+    ratedAt: {
+      type: Date,
+      default: null
+    }
   }
 }, {
   timestamps: true

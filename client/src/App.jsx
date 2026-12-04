@@ -1,14 +1,34 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, lazy, Suspense } from 'react';
 import { BrowserRouter as Router, Routes, Route, useLocation } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import { IconDeviceMobile, IconShare, IconX } from '@tabler/icons-react';
 import LoadingScreen from './components/LoadingScreen/LoadingScreen';
 import LandingPage from './components/LandingPage/LandingPage';
-import SuggestionForm from './components/SuggestionForm/SuggestionForm';
-import AdminPanel from './components/AdminPanel/AdminPanel';
-import NotFound from './components/NotFound/NotFound';
 import { resetBodyScrollLock } from './utils/scrollLock';
 import './styles/global.scss';
+
+// Route-level code splitting so students don't download Admin Panel code on landing/submit
+const SuggestionForm = lazy(() => import('./components/SuggestionForm/SuggestionForm'));
+const TrackPage = lazy(() => import('./components/TrackSuggestion/TrackPage'));
+const AdminPanel = lazy(() => import('./components/AdminPanel/AdminPanel'));
+const NotFound = lazy(() => import('./components/NotFound/NotFound'));
+
+const RouteFallback = () => (
+  <div
+    style={{
+      minHeight: '100vh',
+      display: 'flex',
+      alignItems: 'center',
+      justifyContent: 'center',
+      background: '#0b1120',
+      color: '#94a3b8',
+      fontSize: '0.9rem',
+      fontWeight: 500
+    }}
+  >
+    Loading...
+  </div>
+);
 
 const PAGE_EASE = [0.22, 1, 0.36, 1];
 
@@ -28,13 +48,17 @@ const AnimatedRoutes = () => {
       animate={{ opacity: 1 }}
       transition={{ duration: 0.28, ease: PAGE_EASE }}
     >
-      <Routes location={location}>
-        <Route path="/" element={<LandingPage />} />
-        <Route path="/submit" element={<SuggestionForm />} />
-        <Route path="/portal" element={<SuggestionForm />} />
-        <Route path="/admin" element={<AdminPanel />} />
-        <Route path="*" element={<NotFound />} />
-      </Routes>
+      <Suspense fallback={<RouteFallback />}>
+        <Routes location={location}>
+          <Route path="/" element={<LandingPage />} />
+          <Route path="/submit" element={<SuggestionForm />} />
+          <Route path="/portal" element={<SuggestionForm />} />
+          <Route path="/track" element={<TrackPage />} />
+          <Route path="/track/:code" element={<TrackPage />} />
+          <Route path="/admin" element={<AdminPanel />} />
+          <Route path="*" element={<NotFound />} />
+        </Routes>
+      </Suspense>
     </motion.div>
   );
 };
@@ -119,10 +143,23 @@ const InstallPrompt = ({ onClose }) => {
   );
 };
 
+const SPLASH_SESSION_KEY = 'innovoice_splash_seen';
+
 function App() {
-  const [isLoading, setIsLoading] = useState(true);
+  const [isLoading, setIsLoading] = useState(() => {
+    try {
+      return sessionStorage.getItem(SPLASH_SESSION_KEY) !== '1';
+    } catch {
+      return true;
+    }
+  });
 
   const handleLoadComplete = () => {
+    try {
+      sessionStorage.setItem(SPLASH_SESSION_KEY, '1');
+    } catch {
+      // Ignore storage failures in restricted contexts
+    }
     setIsLoading(false);
   };
 

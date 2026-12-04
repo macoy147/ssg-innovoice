@@ -212,7 +212,7 @@
       width: 34px;
       height: 34px;
       min-width: 34px;
-      min-height: 34px;
+      min-height: 34px !important;
       aspect-ratio: 1 / 1;
       flex-shrink: 0;
       padding: 0;
@@ -232,7 +232,7 @@
       width: 31px;
       height: 31px;
       min-width: 31px;
-      min-height: 31px;
+      min-height: 31px !important;
     }
   }
 
@@ -336,7 +336,14 @@
         }
 
         @media (max-width: 580px) {
+          width: 34px;
+          height: 34px;
+          min-width: 34px;
+          min-height: 34px !important;
+          aspect-ratio: 1 / 1;
+          flex-shrink: 0;
           padding: 0;
+          justify-content: center;
           border-radius: 50%;
           border-color: rgba(255, 255, 255, 0.22);
 
@@ -350,6 +357,20 @@
           .account-name,
           .account-caret {
             display: none;
+          }
+        }
+
+        @media (max-width: 420px) {
+          width: 32px;
+          height: 32px;
+          min-width: 32px;
+          min-height: 32px !important;
+
+          .account-avatar-wrap {
+            width: 30px;
+            height: 30px;
+            min-width: 30px;
+            min-height: 30px;
           }
         }
       }
@@ -538,62 +559,144 @@
     }
 
     .google-auth-container {
+      position: relative;
       display: flex;
-      flex-direction: column;
-      align-items: flex-end;
+      align-items: center;
+      justify-content: flex-end;
+      flex-shrink: 0;
 
-      .google-signin-btn-mock {
+      .google-signin-btn {
         display: inline-flex;
         align-items: center;
+        justify-content: center;
         gap: 0.5rem;
-        padding: 0.42rem 0.85rem;
-        background: #ffffff;
-        color: #374151;
-        border: 1px solid #d1d5db;
-        border-radius: 0.5rem;
+        height: 36px;
+        min-height: 36px;
+        padding: 0 0.9rem 0 0.65rem;
+        border-radius: 9999px;
+        background: rgba(255, 255, 255, 0.08);
+        border: 1px solid rgba(255, 255, 255, 0.16);
+        color: #F8FAFC;
         font-size: 0.8rem;
         font-weight: 600;
+        letter-spacing: -0.01em;
+        line-height: 1;
+        white-space: nowrap;
         cursor: pointer;
-        transition: all 0.2s ease;
+        box-shadow: 0 1px 2px rgba(0, 0, 0, 0.2);
+        transition:
+          background-color 0.18s ease,
+          border-color 0.18s ease,
+          color 0.18s ease,
+          box-shadow 0.18s ease,
+          transform 0.12s ease;
 
-        &:hover {
-          background: #f9fafb;
-          border-color: #9ca3af;
+        &:hover:not(:disabled) {
+          background: rgba(255, 255, 255, 0.14);
+          border-color: rgba(255, 255, 255, 0.28);
+          color: #FFFFFF;
+          box-shadow: 0 4px 12px rgba(0, 0, 0, 0.28);
+        }
+
+        &:active:not(:disabled) {
+          transform: scale(0.98);
+        }
+
+        &:focus-visible {
+          outline: 2px solid #9F1239;
+          outline-offset: 2px;
+        }
+
+        &.is-loading,
+        &:disabled {
+          opacity: 0.72;
+          cursor: wait;
+        }
+
+        .google-icon-wrap {
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          width: 20px;
+          height: 20px;
+          flex-shrink: 0;
         }
 
         .google-icon {
-          width: 16px;
-          height: 16px;
+          width: 17px;
+          height: 17px;
+          display: block;
+          flex-shrink: 0;
         }
 
+        .google-btn-text-short {
+          display: none;
+        }
+
+        // Compact tablet breakpoint: keep pill sleek without crowding nav links
+        @media (max-width: 760px) {
+          height: 34px;
+          min-height: 34px;
+          padding: 0 0.75rem 0 0.55rem;
+          gap: 0.4rem;
+
+          .google-btn-text-full {
+            display: none;
+          }
+
+          .google-btn-text-short {
+            display: inline;
+          }
+        }
+
+        // Mobile breakpoint: crisp 1:1 dark-glass circular Google icon button
         @media (max-width: 580px) {
           width: 34px;
           height: 34px;
           min-width: 34px;
-          min-height: 34px;
+          min-height: 34px !important;
           aspect-ratio: 1 / 1;
           flex-shrink: 0;
           padding: 0;
-          justify-content: center;
+          gap: 0;
           border-radius: 50%;
+          background: rgba(255, 255, 255, 0.07);
+          border: 1px solid rgba(255, 255, 255, 0.18);
 
-          .google-btn-text {
+          .google-btn-text-full,
+          .google-btn-text-short {
             display: none;
           }
         }
 
         @media (max-width: 420px) {
-          width: 31px;
-          height: 31px;
-          min-width: 31px;
-          min-height: 31px;
+          width: 32px;
+          height: 32px;
+          min-width: 32px;
+          min-height: 32px !important;
+
+          .google-icon {
+            width: 16px;
+            height: 16px;
+          }
         }
       }
 
       .auth-error-msg {
-        color: #f87171;
-        font-size: 0.72rem;
-        margin-top: 0.25rem;
+        position: absolute;
+        top: calc(100% + 0.5rem);
+        right: 0;
+        width: max-content;
+        max-width: 260px;
+        padding: 0.45rem 0.65rem;
+        border-radius: 0.5rem;
+        background: #1E293B;
+        border: 1px solid rgba(248, 113, 113, 0.45);
+        color: #FCA5A5;
+        font-size: 0.74rem;
+        line-height: 1.35;
+        box-shadow: 0 10px 24px rgba(0, 0, 0, 0.42);
+        z-index: 100;
       }
     }
   }

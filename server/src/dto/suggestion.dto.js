@@ -68,6 +68,14 @@ export class SuggestionResponseDTO {
     this.deletedByRole = suggestion.deletedByRole || null;
     this.deletedReason = suggestion.deletedReason || null;
     this.statusHistory = suggestion.statusHistory;
+    this.internalNotes = Array.isArray(suggestion.internalNotes) ? suggestion.internalNotes : [];
+    this.satisfaction = suggestion.satisfaction?.rating
+      ? {
+          rating: suggestion.satisfaction.rating,
+          comment: suggestion.satisfaction.comment || '',
+          ratedAt: suggestion.satisfaction.ratedAt || null
+        }
+      : null;
     this.createdAt = suggestion.createdAt;
     this.updatedAt = suggestion.updatedAt;
     
@@ -126,10 +134,17 @@ export class PublicSuggestionResponseDTO {
       notes: h.notes
       // Exclude changedBy for public view
     }));
+    this.satisfaction = suggestion.satisfaction?.rating
+      ? {
+          rating: suggestion.satisfaction.rating,
+          comment: suggestion.satisfaction.comment || '',
+          ratedAt: suggestion.satisfaction.ratedAt || null
+        }
+      : null;
     this.createdAt = suggestion.createdAt;
     this.updatedAt = suggestion.updatedAt;
     
-    // Never expose submitter info in public tracking
+    // Never expose submitter info or internal officer notes in public tracking
   }
 }
 

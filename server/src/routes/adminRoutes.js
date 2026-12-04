@@ -1,4 +1,5 @@
 import express from 'express';
+import crypto from 'crypto';
 import suggestionService from '../services/suggestionService.js';
 import adminService from '../services/adminService.js';
 import { 
@@ -30,6 +31,8 @@ import { handleValidationErrors } from '../middleware/validationMiddleware.js';
 import { verifyAdminIdentity, verifyAdminPassword, requireDeveloperRole } from '../middleware/adminMiddleware.js';
 import studentAuthService from '../services/studentAuthService.js';
 import twoFactorService from '../services/twoFactorService.js';
+import { isEmailConfigured, sendStudentStatusUpdateEmail } from '../services/emailService.js';
+import StudentUser from '../models/StudentUser.js';
 import { maskEmail } from '../utils/totp.js';
 import notificationEmitter from '../utils/notificationEmitter.js';
 import { allowedOrigins, isOriginAllowed } from '../config/cors.js';
@@ -39,35 +42,78 @@ const router = express.Router();
 const SESSION_NAME = process.env.SESSION_NAME || 'innovoice.sid';
 const IS_PROD = process.env.NODE_ENV === 'production';
 
+// Short-lived single-use SSE tickets (avoids passing long-lived JWT / 2FA tokens in URL query strings)
+const SSE_TICKET_TTL_MS = 30 * 1000;
+const sseTickets = new Map();
+
+function issueSseTicket(adminInfo) {
+  const now = Date.now();
+  // Prune any expired tickets opportunistically
+  for (const [key, entry] of sseTickets.entries()) {
+    if (entry.expiresAt <= now) {
+      sseTickets.delete(key);
+    }
+  }
+  const ticket = crypto.randomBytes(32).toString('hex');
+  sseTickets.set(ticket, {
+    email: adminInfo?.email || null,
+    role: adminInfo?.role || null,
+    expiresAt: now + SSE_TICKET_TTL_MS
+  });
+  return ticket;
+}
+
+function consumeSseTicket(ticket) {
+  if (!ticket || typeof ticket !== 'string') return null;
+  const entry = sseTickets.get(ticket);
+  if (!entry) return null;
+  // Single-use: always delete immediately
+  sseTickets.delete(ticket);
+  if (entry.expiresAt <= Date.now()) {
+    return null;
+  }
+  return entry;
+}
+
+// POST /api/admin/live-stream/ticket - Exchange header-authenticated admin session for a 30s single-use SSE ticket
+router.post('/live-stream/ticket', verifyAdminPassword, (req, res) => {
+  const ticket = issueSseTicket(req.adminInfo);
+  return res.json({
+    success: true,
+    ticket,
+    expiresInMs: SSE_TICKET_TTL_MS
+  });
+});
+
 // GET /api/admin/live-stream - Server-Sent Events (SSE) stream for real-time notifications
 router.get('/live-stream', async (req, res) => {
-  // Check authorization exclusively through session or verified Google Bearer token
   let isAuthorized = false;
+  let ticketVerified2fa = false;
   let adminEmail = null;
 
-  if (req.session?.admin) {
+  // 1. Prefer short-lived single-use SSE ticket (already passed verifyAdminPassword + 2FA)
+  const rawTicket = typeof req.query.ticket === 'string' ? req.query.ticket : null;
+  if (rawTicket) {
+    const consumed = consumeSseTicket(rawTicket);
+    if (consumed) {
+      isAuthorized = true;
+      ticketVerified2fa = true;
+      adminEmail = consumed.email;
+    }
+  }
+
+  // 2. Fallback to HttpOnly session cookie (no long-lived JWT in URL query strings)
+  if (!isAuthorized && req.session?.admin) {
     isAuthorized = true;
     adminEmail = req.session.admin.email || null;
-  } else {
-    const token = req.query.token || (req.headers.authorization?.startsWith('Bearer ') ? req.headers.authorization.split(' ')[1] : null);
-    if (token) {
-      const decoded = studentAuthService.verifyStudentToken(token);
-      if (decoded?.email) {
-        const info = adminService.getAdminByEmail(decoded.email);
-        if (info) {
-          isAuthorized = true;
-          adminEmail = decoded.email;
-        }
-      }
-    }
   }
 
   if (!isAuthorized) {
     return res.status(401).json({ success: false, message: 'Unauthorized for live stream' });
   }
 
-  // Enforce 2FA on live-stream when enabled
-  if (adminEmail) {
+  // Enforce 2FA on cookie-based live-stream connections when enabled
+  if (!ticketVerified2fa && adminEmail) {
     const security = await twoFactorService.findSecurity(adminEmail);
     if (security?.twoFactorEnabled && !twoFactorService.isRequest2faVerified(req, security)) {
       return res.status(403).json({ success: false, code: 'TWO_FACTOR_REQUIRED', message: 'Two-factor authentication required' });
@@ -175,22 +221,11 @@ router.post('/logout', verifyAdminIdentity, async (req, res) => {
   }
 });
 
-// POST /api/admin/logout-beacon - Handle offline status when tab closes or reloads
+// POST /api/admin/logout-beacon - Handle offline status when tab closes or reloads (cookie-only)
 router.post('/logout-beacon', async (req, res) => {
   try {
     if (req.session?.admin) {
       adminService.setAdminOffline(req.session.admin.label);
-    } else {
-      const token = req.query.token;
-      if (token) {
-        const decoded = studentAuthService.verifyStudentToken(token);
-        if (decoded?.email) {
-          const info = adminService.getAdminByEmail(decoded.email);
-          if (info) {
-            adminService.setAdminOffline(info.label);
-          }
-        }
-      }
     }
 
     res.json({ success: true });
@@ -246,6 +281,8 @@ router.get(
       const filters = {
         category: req.query.category,
         status: req.query.status,
+        priority: req.query.priority,
+        unread: req.query.unread,
         search: req.query.search,
         dateFrom: req.query.dateFrom,
         dateTo: req.query.dateTo,
@@ -342,17 +379,185 @@ router.put(
         extra: { oldStatus: result.oldStatus, newStatus: dto.status, notes: dto.notes }
       });
 
+      // Automatically email verified (non-anonymous) students when status changes or an official public note is added
+      let emailNotification = { queued: false, reason: null };
+      const shouldNotifyStudent =
+        !result.suggestion.isAnonymous &&
+        (result.oldStatus !== dto.status || Boolean(dto.notes));
+
+      if (shouldNotifyStudent) {
+        let recipientEmail = (result.suggestion.submitter?.email || '').trim().toLowerCase();
+        let recipientName = result.suggestion.submitter?.name || '';
+
+        if (!recipientEmail && result.suggestion.userId) {
+          try {
+            const linkedStudent = await StudentUser.findById(result.suggestion.userId)
+              .select('email name')
+              .lean();
+            if (linkedStudent?.email) {
+              recipientEmail = linkedStudent.email.trim().toLowerCase();
+              if (!recipientName && linkedStudent.name) {
+                recipientName = linkedStudent.name;
+              }
+            }
+          } catch (lookupErr) {
+            logger.warn('Failed to look up linked student for email notification', {
+              error: lookupErr.message
+            });
+          }
+        }
+
+        if (recipientEmail && isEmailConfigured()) {
+          const clientOrigin = req.get('origin') || '';
+          emailNotification = { queued: true, recipient: recipientEmail };
+          // Non-blocking send so admin UI stays instantaneous
+          sendStudentStatusUpdateEmail({
+            to: recipientEmail,
+            studentName: recipientName,
+            trackingCode: result.suggestion.trackingCode,
+            title: result.suggestion.title,
+            oldStatus: result.oldStatus,
+            newStatus: dto.status,
+            notes: dto.notes,
+            officerLabel: req.adminInfo?.label || 'SSG Administration',
+            clientOrigin
+          }).catch((mailErr) => {
+            logger.error('Failed to send automated student status email', {
+              to: recipientEmail,
+              trackingCode: result.suggestion.trackingCode,
+              error: mailErr.message
+            });
+          });
+        } else if (recipientEmail && !isEmailConfigured()) {
+          emailNotification = { queued: false, reason: 'smtp_not_configured' };
+        }
+      }
+
       const responseDto = new SuggestionResponseDTO(result.suggestion);
       res.json({
         success: true,
         message: 'Status updated successfully',
-        data: responseDto
+        data: responseDto,
+        emailNotification
       });
     } catch (error) {
       logger.error('Error in update status endpoint', { error: error.message });
       res.status(500).json({
         success: false,
         message: 'Failed to update status'
+      });
+    }
+  }
+);
+
+// POST /api/admin/suggestions/:id/internal-notes - Add private officer-only internal note
+router.post(
+  '/suggestions/:id/internal-notes',
+  verifyAdminPassword,
+  suggestionIdValidator,
+  handleValidationErrors,
+  async (req, res) => {
+    try {
+      const content = String(req.body?.content || '').trim();
+      if (!content) {
+        return res.status(400).json({
+          success: false,
+          message: 'Internal note content is required'
+        });
+      }
+      if (content.length > 2000) {
+        return res.status(400).json({
+          success: false,
+          message: 'Internal note must be 2,000 characters or fewer'
+        });
+      }
+
+      const suggestion = await suggestionService.addInternalNote(
+        req.params.id,
+        content,
+        req.adminInfo
+      );
+
+      if (!suggestion) {
+        return res.status(404).json({
+          success: false,
+          message: 'Suggestion not found'
+        });
+      }
+
+      await adminService.logActivity(req, 'add_internal_note', {
+        suggestionId: suggestion._id,
+        suggestionTitle: suggestion.title,
+        suggestionTrackingCode: suggestion.trackingCode,
+        extra: { noteLength: content.length }
+      });
+
+      const responseDto = new SuggestionResponseDTO(suggestion);
+      res.status(201).json({
+        success: true,
+        message: 'Internal officer note added',
+        data: responseDto
+      });
+    } catch (error) {
+      logger.error('Error in add internal note endpoint', { error: error.message });
+      res.status(error.statusCode || 500).json({
+        success: false,
+        message: error.message || 'Failed to add internal note'
+      });
+    }
+  }
+);
+
+// DELETE /api/admin/suggestions/:id/internal-notes/:noteId - Delete an internal officer note
+router.delete(
+  '/suggestions/:id/internal-notes/:noteId',
+  verifyAdminPassword,
+  suggestionIdValidator,
+  handleValidationErrors,
+  async (req, res) => {
+    try {
+      const result = await suggestionService.deleteInternalNote(
+        req.params.id,
+        req.params.noteId,
+        req.adminInfo
+      );
+
+      if (result.notFound) {
+        return res.status(404).json({
+          success: false,
+          message: 'Suggestion not found'
+        });
+      }
+      if (result.noteNotFound) {
+        return res.status(404).json({
+          success: false,
+          message: 'Internal note not found'
+        });
+      }
+      if (result.forbidden) {
+        return res.status(403).json({
+          success: false,
+          message: 'You can only delete your own internal notes'
+        });
+      }
+
+      await adminService.logActivity(req, 'delete_internal_note', {
+        suggestionId: result.suggestion._id,
+        suggestionTitle: result.suggestion.title,
+        suggestionTrackingCode: result.suggestion.trackingCode
+      });
+
+      const responseDto = new SuggestionResponseDTO(result.suggestion);
+      res.json({
+        success: true,
+        message: 'Internal note deleted',
+        data: responseDto
+      });
+    } catch (error) {
+      logger.error('Error in delete internal note endpoint', { error: error.message });
+      res.status(500).json({
+        success: false,
+        message: 'Failed to delete internal note'
       });
     }
   }

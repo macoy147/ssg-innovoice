@@ -63,7 +63,10 @@ import {
   IconSettings
 } from '@tabler/icons-react';
 import NotFound from '../NotFound/NotFound';
+import AdminDashboard from './AdminDashboard';
 import AdminSettings from './AdminSettings';
+import AdminSuggestions from './AdminSuggestions';
+import AdminActivityLogs from './AdminActivityLogs';
 import AdminTwoFactorChallenge from './AdminTwoFactorChallenge';
 import './AdminPanel.scss';
 import API_URL from '../../config/api';
@@ -200,11 +203,80 @@ const getDateRange = (preset) => {
   }
 };
 
+const ADMIN_CACHE_KEY = 'innovoice_admin_cache_v1';
+const ADMIN_TAB_KEY = 'innovoice_admin_active_tab';
+const ADMIN_CACHE_TTL_MS = 2 * 60 * 1000; // 2 minutes fresh cache window
+const VALID_ADMIN_TABS = ['dashboard', 'suggestions', 'activity', 'settings'];
+
+const isCacheFresh = (ts) => Boolean(ts && Date.now() - ts < ADMIN_CACHE_TTL_MS);
+
+const readAdminCache = () => {
+  try {
+    if (typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('fresh') === '1') {
+      sessionStorage.removeItem(ADMIN_CACHE_KEY);
+      return null;
+    }
+    const raw = sessionStorage.getItem(ADMIN_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || !isCacheFresh(parsed.savedAt)) {
+      sessionStorage.removeItem(ADMIN_CACHE_KEY);
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+};
+
+const patchAdminCache = (patch) => {
+  try {
+    const existingRaw = sessionStorage.getItem(ADMIN_CACHE_KEY);
+    const existing = existingRaw ? JSON.parse(existingRaw) : {};
+    const next = {
+      ...existing,
+      ...patch,
+      savedAt: Date.now()
+    };
+    sessionStorage.setItem(ADMIN_CACHE_KEY, JSON.stringify(next));
+  } catch {
+    // Ignore quota or private-mode sessionStorage errors
+  }
+};
+
+const clearAdminCache = () => {
+  try {
+    sessionStorage.removeItem(ADMIN_CACHE_KEY);
+    sessionStorage.removeItem(ADMIN_TAB_KEY);
+  } catch {
+    // Ignore storage errors
+  }
+};
+
 function AdminPanel() {
   const navigate = useNavigate();
   const { student, logout, loginWithGoogle, isLoading: isAuthLoading } = useStudentAuth();
-  const [isAuthenticated, setIsAuthenticated] = useState(false);
-  const [authChecked, setAuthChecked] = useState(false);
+  const initialCacheRef = useRef(undefined);
+  if (initialCacheRef.current === undefined) {
+    initialCacheRef.current = readAdminCache();
+  }
+  const initialCache = initialCacheRef.current;
+
+  const initialCachedAdmin = (() => {
+    try {
+      const savedAdmin = sessionStorage.getItem('adminInfo');
+      const hasJwt = Boolean(localStorage.getItem('innovoice_student_jwt_token'));
+      if (savedAdmin && hasJwt && initialCache?.authVerifiedAt && isCacheFresh(initialCache.authVerifiedAt)) {
+        return JSON.parse(savedAdmin);
+      }
+    } catch {
+      // Ignore parse errors
+    }
+    return null;
+  })();
+
+  const [isAuthenticated, setIsAuthenticated] = useState(() => Boolean(initialCachedAdmin));
+  const [authChecked, setAuthChecked] = useState(() => Boolean(initialCachedAdmin));
   const [requires2FA, setRequires2FA] = useState(false);
   const [twoFactorEnabled, setTwoFactorEnabled] = useState(false);
   const [twoFactorChallenge, setTwoFactorChallenge] = useState({ method: 'totp', emailMasked: '' });
@@ -214,7 +286,9 @@ function AdminPanel() {
   // Refresh loading states
   const [dashboardRefreshing, setDashboardRefreshing] = useState(false);
   const [activityRefreshing, setActivityRefreshing] = useState(false);
-  const [lastSynced, setLastSynced] = useState(new Date());
+  const [lastSynced, setLastSynced] = useState(() =>
+    initialCache?.savedAt ? new Date(initialCache.savedAt) : new Date()
+  );
 
   // Real-time live alerts and notification sounds
   const [liveAlerts, setLiveAlerts] = useState([]);
@@ -292,16 +366,20 @@ function AdminPanel() {
   };
 
   // Admin info (role, label, color)
-  const [adminInfo, setAdminInfo] = useState(null);
+  const [adminInfo, setAdminInfo] = useState(() => initialCachedAdmin);
 
   // Online admins state
-  const [onlineAdmins, setOnlineAdmins] = useState([]);
+  const [onlineAdmins, setOnlineAdmins] = useState(() =>
+    Array.isArray(initialCache?.onlineAdmins) ? initialCache.onlineAdmins : []
+  );
 
   // Activity logs state
-  const [activityLogs, setActivityLogs] = useState([]);
-  const [activityStats, setActivityStats] = useState(null);
-  const [activityLoading, setActivityLoading] = useState(true);
-  const [statsLoading, setStatsLoading] = useState(true);
+  const [activityLogs, setActivityLogs] = useState(() =>
+    Array.isArray(initialCache?.activityLogs) ? initialCache.activityLogs : []
+  );
+  const [activityStats, setActivityStats] = useState(() => initialCache?.activityStats || null);
+  const [activityLoading, setActivityLoading] = useState(() => !Array.isArray(initialCache?.activityLogs));
+  const [statsLoading, setStatsLoading] = useState(() => !initialCache?.stats);
   const [activityFilters, setActivityFilters] = useState({
     adminRole: 'all',
     action: 'all',
@@ -310,7 +388,9 @@ function AdminPanel() {
     dateTo: '',
     search: ''
   });
-  const [activityPagination, setActivityPagination] = useState({ page: 1, pages: 1, total: 0, limit: 50 });
+  const [activityPagination, setActivityPagination] = useState(() =>
+    initialCache?.activityPagination || { page: 1, pages: 1, total: 0, limit: 50 }
+  );
   const [activityDateDropdownOpen, setActivityDateDropdownOpen] = useState(false);
   const [activityDateModalOpen, setActivityDateModalOpen] = useState(false);
   const [activityTempDateFrom, setActivityTempDateFrom] = useState('');
@@ -320,23 +400,29 @@ function AdminPanel() {
   const [activityCategoryFilter, setActivityCategoryFilter] = useState('all');
 
   // Dashboard state
-  const [suggestions, setSuggestions] = useState([]);
+  const [suggestions, setSuggestions] = useState(() =>
+    Array.isArray(initialCache?.suggestions) ? initialCache.suggestions : []
+  );
   const [suggestionsError, setSuggestionsError] = useState('');
-  const [stats, setStats] = useState({
-    total: 0,
-    recentCount: 0,
-    anonymousCount: 0,
-    identifiedCount: 0,
-    unreadCount: 0,
-    activeCount: 0,
-    byCategory: [],
-    byStatus: [],
-    byPriority: []
-  });
+  const [stats, setStats] = useState(() =>
+    initialCache?.stats || {
+      total: 0,
+      recentCount: 0,
+      anonymousCount: 0,
+      identifiedCount: 0,
+      unreadCount: 0,
+      activeCount: 0,
+      byCategory: [],
+      byStatus: [],
+      byPriority: []
+    }
+  );
   const [selectedSuggestion, setSelectedSuggestion] = useState(null);
   const [filters, setFilters] = useState({
     category: 'all',
     status: 'all',
+    priority: 'all',
+    unread: false,
     search: '',
     datePreset: 'all',
     dateFrom: '',
@@ -345,9 +431,33 @@ function AdminPanel() {
     view: 'active',
     identity: 'all'
   });
-  const [pagination, setPagination] = useState({ page: 1, pages: 1, total: 0, limit: 20 });
-  const [activeTab, setActiveTab] = useState('dashboard');
+  const [pagination, setPagination] = useState(() =>
+    initialCache?.pagination || { page: 1, pages: 1, total: 0, limit: 20 }
+  );
+  const [activeTab, setActiveTab] = useState(() => {
+    try {
+      const savedTab = sessionStorage.getItem(ADMIN_TAB_KEY);
+      return VALID_ADMIN_TABS.includes(savedTab) ? savedTab : 'dashboard';
+    } catch {
+      return 'dashboard';
+    }
+  });
   const [notification, setNotification] = useState(null);
+
+  // Track whether initial mount can reuse fresh cached data without firing redundant fetches
+  const skipInitialFetchRef = useRef({
+    stats: isCacheFresh(initialCache?.statsAt) && Boolean(initialCache?.stats),
+    suggestions: isCacheFresh(initialCache?.suggestionsAt) && Array.isArray(initialCache?.suggestions)
+  });
+
+  // Persist active tab across refreshes within the same session
+  useEffect(() => {
+    try {
+      sessionStorage.setItem(ADMIN_TAB_KEY, activeTab);
+    } catch {
+      // Ignore storage errors
+    }
+  }, [activeTab]);
 
   // Dropdown & sidebar states
   const [categoryDropdownOpen, setCategoryDropdownOpen] = useState(false);
@@ -598,6 +708,7 @@ function AdminPanel() {
           }
 
           if (data.requires2FA) {
+            clearAdminCache();
             setTwoFactorChallenge({
               method: data.twoFactorMethod || 'totp',
               emailMasked: data.emailMasked || ''
@@ -605,15 +716,18 @@ function AdminPanel() {
             setRequires2FA(true);
             setIsAuthenticated(false);
           } else {
+            patchAdminCache({ authVerifiedAt: Date.now() });
             setRequires2FA(false);
             setIsAuthenticated(true);
           }
         } else {
+          clearAdminCache();
           setRequires2FA(false);
           setIsAuthenticated(false);
         }
       } catch {
         if (!cancelled) {
+          clearAdminCache();
           setRequires2FA(false);
           setIsAuthenticated(false);
         }
@@ -629,9 +743,13 @@ function AdminPanel() {
     };
   }, [student, adminFetch]);
 
-  // Fetch dashboard stats & online admins on authentication
+  // Fetch dashboard stats & online admins on authentication (uses fresh session cache on F5 refresh)
   useEffect(() => {
     if (isAuthenticated) {
+      if (skipInitialFetchRef.current.stats) {
+        skipInitialFetchRef.current.stats = false;
+        return;
+      }
       fetchStats();
       fetchOnlineAdmins();
     }
@@ -640,6 +758,11 @@ function AdminPanel() {
   // Fetch suggestions when authenticated, filters, or page change (debounced for search typing)
   useEffect(() => {
     if (!isAuthenticated) return;
+
+    if (skipInitialFetchRef.current.suggestions) {
+      skipInitialFetchRef.current.suggestions = false;
+      return;
+    }
 
     const searchChanged = prevSearchRef.current !== filters.search;
     prevSearchRef.current = filters.search;
@@ -755,52 +878,67 @@ function AdminPanel() {
       Notification.requestPermission().catch(() => {});
     }
 
-    const token = localStorage.getItem('innovoice_student_jwt_token');
-    const twoFactorToken = sessionStorage.getItem('innovoice_admin_2fa_token');
-    const trustToken = localStorage.getItem('innovoice_admin_trust_token');
-    const sseParams = new URLSearchParams();
-    if (token) sseParams.set('token', token);
-    if (twoFactorToken) sseParams.set('twoFactorToken', twoFactorToken);
-    if (trustToken) sseParams.set('trustToken', trustToken);
-    const sseQuery = sseParams.toString();
-    const sseUrl = `${API_URL}/api/admin/live-stream${sseQuery ? `?${sseQuery}` : ''}`;
-
+    let cancelled = false;
     let eventSource = null;
-    try {
-      eventSource = new EventSource(sseUrl, { withCredentials: true });
 
-      eventSource.addEventListener('new_suggestion', (e) => {
+    const connectLiveStream = async () => {
+      try {
+        // Request a short-lived (30s) single-use opaque ticket via authenticated headers
+        // so long-lived JWT & 2FA tokens are never placed in URL query strings
+        let sseUrl = `${API_URL}/api/admin/live-stream`;
         try {
-          const newSuggestion = JSON.parse(e.data);
-
-          // 1. Play audio chime if sound is enabled
-          if (soundEnabledRef.current) {
-            playNotificationChime();
+          const ticketRes = await adminFetch(`${API_URL}/api/admin/live-stream/ticket`, {
+            method: 'POST'
+          });
+          if (ticketRes.ok) {
+            const ticketData = await ticketRes.json();
+            if (ticketData?.success && ticketData.ticket) {
+              sseUrl = `${API_URL}/api/admin/live-stream?ticket=${encodeURIComponent(ticketData.ticket)}`;
+            }
           }
-
-          // 2. Trigger desktop notification if tab is in background
-          if (document.visibilityState === 'hidden') {
-            triggerDesktopNotification(newSuggestion);
-          }
-
-          // 3. Add to live toast alert queue (keep max 3)
-          const alertItem = {
-            ...newSuggestion,
-            alertId: Date.now() + Math.random()
-          };
-          setLiveAlerts(prev => [alertItem, ...prev.slice(0, 2)]);
-
-          // 4. Update sync timestamp and refresh stats & suggestions list
-          setLastSynced(new Date());
-          fetchStats();
-          fetchSuggestions();
-        } catch (err) {
-          console.error('Error processing real-time suggestion event:', err);
+        } catch {
+          // Fall back to HttpOnly session cookie connection
         }
-      });
-    } catch (err) {
-      console.error('Failed to establish EventSource connection:', err);
-    }
+
+        if (cancelled) return;
+
+        eventSource = new EventSource(sseUrl, { withCredentials: true });
+
+        eventSource.addEventListener('new_suggestion', (e) => {
+          try {
+            const newSuggestion = JSON.parse(e.data);
+
+            // 1. Play audio chime if sound is enabled
+            if (soundEnabledRef.current) {
+              playNotificationChime();
+            }
+
+            // 2. Trigger desktop notification if tab is in background
+            if (document.visibilityState === 'hidden') {
+              triggerDesktopNotification(newSuggestion);
+            }
+
+            // 3. Add to live toast alert queue (keep max 3)
+            const alertItem = {
+              ...newSuggestion,
+              alertId: Date.now() + Math.random()
+            };
+            setLiveAlerts(prev => [alertItem, ...prev.slice(0, 2)]);
+
+            // 4. Update sync timestamp and refresh stats & suggestions list
+            setLastSynced(new Date());
+            fetchStats();
+            fetchSuggestions();
+          } catch (err) {
+            console.error('Error processing real-time suggestion event:', err);
+          }
+        });
+      } catch (err) {
+        console.error('Failed to establish EventSource connection:', err);
+      }
+    };
+
+    connectLiveStream();
 
     // Smart background live polling fallback (every 30 seconds, scoped to active tabs)
     const liveSyncInterval = setInterval(() => {
@@ -814,12 +952,13 @@ function AdminPanel() {
     }, 30000);
 
     return () => {
+      cancelled = true;
       if (eventSource) {
         eventSource.close();
       }
       clearInterval(liveSyncInterval);
     };
-  }, [isAuthenticated]);
+  }, [isAuthenticated, adminFetch]);
 
   // Auto-dismiss live alerts after 9 seconds
   useEffect(() => {
@@ -830,9 +969,14 @@ function AdminPanel() {
     return () => clearTimeout(timer);
   }, [liveAlerts]);
 
-  // Fetch activity stats only when entering activity tab or when role/action filters change
+  // Fetch activity stats only when entering activity tab (reuses fresh session cache on default view)
   useEffect(() => {
     if (isAuthenticated && activeTab === 'activity') {
+      const cached = readAdminCache();
+      if (isCacheFresh(cached?.activityStatsAt) && cached?.activityStats) {
+        setActivityStats(cached.activityStats);
+        return;
+      }
       fetchActivityStats();
     }
   }, [isAuthenticated, activeTab, activityFilters.adminRole, activityFilters.action]);
@@ -840,6 +984,24 @@ function AdminPanel() {
   // Fetch activity logs when on activity tab and filters or pagination page change
   useEffect(() => {
     if (isAuthenticated && activeTab === 'activity') {
+      const isDefaultActivityQuery =
+        activityPagination.page === 1 &&
+        activityFilters.adminRole === 'all' &&
+        activityFilters.action === 'all' &&
+        activityFilters.datePreset === 'all' &&
+        !activityFilters.search;
+
+      if (isDefaultActivityQuery) {
+        const cached = readAdminCache();
+        if (isCacheFresh(cached?.activityLogsAt) && Array.isArray(cached?.activityLogs)) {
+          setActivityLogs(cached.activityLogs);
+          if (cached.activityPagination) {
+            setActivityPagination(prev => ({ ...prev, ...cached.activityPagination }));
+          }
+          setActivityLoading(false);
+          return;
+        }
+      }
       fetchActivityLogs();
     }
   }, [isAuthenticated, activeTab, activityFilters, activityPagination.page]);
@@ -931,6 +1093,21 @@ function AdminPanel() {
       if (data.success) {
         setActivityLogs(data.data);
         setActivityPagination(prev => ({ ...prev, ...data.pagination }));
+
+        const isDefaultActivityQuery =
+          activePagination.page === 1 &&
+          activeFilters.adminRole === 'all' &&
+          activeFilters.action === 'all' &&
+          activeFilters.datePreset === 'all' &&
+          !activeFilters.search;
+
+        if (isDefaultActivityQuery) {
+          patchAdminCache({
+            activityLogs: data.data,
+            activityPagination: data.pagination,
+            activityLogsAt: Date.now()
+          });
+        }
       }
     } catch (error) {
       console.error('Error fetching activity logs:', error);
@@ -951,6 +1128,10 @@ function AdminPanel() {
       const data = await res.json();
       if (data.success) {
         setActivityStats(data.data);
+        patchAdminCache({
+          activityStats: data.data,
+          activityStatsAt: Date.now()
+        });
       }
     } catch (error) {
       console.error('Error fetching activity stats:', error);
@@ -967,7 +1148,14 @@ function AdminPanel() {
       }
 
       const data = await res.json();
-      if (data.success) setStats(data.data);
+      if (data.success) {
+        setStats(data.data);
+        setLastSynced(new Date());
+        patchAdminCache({
+          stats: data.data,
+          statsAt: Date.now()
+        });
+      }
     } catch (error) {
       console.error('Error fetching stats:', error);
     } finally {
@@ -984,7 +1172,10 @@ function AdminPanel() {
       }
 
       const data = await res.json();
-      if (data.success) setOnlineAdmins(data.data);
+      if (data.success) {
+        setOnlineAdmins(data.data);
+        patchAdminCache({ onlineAdmins: data.data });
+      }
     } catch (error) {
       console.error('Error fetching online admins:', error);
     }
@@ -1020,6 +1211,8 @@ function AdminPanel() {
         view: activeFilters.view || 'active',
         ...(activeFilters.category !== 'all' && { category: activeFilters.category }),
         ...(activeFilters.status !== 'all' && { status: activeFilters.status }),
+        ...(activeFilters.priority && activeFilters.priority !== 'all' && { priority: activeFilters.priority }),
+        ...(activeFilters.unread && { unread: 'true' }),
         ...(activeFilters.search && { search: activeFilters.search }),
         ...(activeFilters.identity !== 'all' && { identity: activeFilters.identity }),
         ...(dateFrom && { dateFrom }),
@@ -1039,6 +1232,26 @@ function AdminPanel() {
       if (data.success && Array.isArray(data.data)) {
         setSuggestions(data.data);
         setPagination(prev => ({ ...prev, ...data.pagination }));
+
+        const isDefaultSuggestionsQuery =
+          activePagination.page === 1 &&
+          (activeFilters.view || 'active') === 'active' &&
+          activeFilters.category === 'all' &&
+          activeFilters.status === 'all' &&
+          (!activeFilters.priority || activeFilters.priority === 'all') &&
+          !activeFilters.unread &&
+          !activeFilters.search &&
+          activeFilters.datePreset === 'all' &&
+          activeFilters.identity === 'all' &&
+          activeFilters.sort === 'newest';
+
+        if (isDefaultSuggestionsQuery) {
+          patchAdminCache({
+            suggestions: data.data,
+            pagination: data.pagination,
+            suggestionsAt: Date.now()
+          });
+        }
       } else {
         setSuggestionsError(data.message || 'Unable to load suggestions.');
       }
@@ -1182,7 +1395,12 @@ function AdminPanel() {
 
       const data = await res.json();
       if (data.success) {
-        showNotification('Status updated successfully');
+        if (data.emailNotification?.queued && data.emailNotification?.recipient) {
+          showNotification(`Status updated · Email sent to ${data.emailNotification.recipient}`);
+        } else {
+          showNotification('Status updated successfully');
+        }
+        patchAdminCache({ activityLogsAt: 0, activityStatsAt: 0 });
         fetchSuggestions();
         fetchStats();
         if (selectedSuggestion?._id === id) {
@@ -1191,6 +1409,62 @@ function AdminPanel() {
       }
     } catch (error) {
       showNotification('Error updating status', 'error');
+    }
+  };
+
+  const addInternalNote = async (id, content) => {
+    try {
+      const res = await adminFetch(`${API_URL}/api/admin/suggestions/${id}/internal-notes`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ content })
+      });
+      const data = await res.json();
+      if (data.success && data.data) {
+        showNotification('Private officer note added');
+        setSuggestions(prev => {
+          const next = prev.map(s => (s._id === id ? data.data : s));
+          patchAdminCache({ suggestions: next, suggestionsAt: Date.now(), activityLogsAt: 0, activityStatsAt: 0 });
+          return next;
+        });
+        if (selectedSuggestion?._id === id) {
+          setSelectedSuggestion(data.data);
+        }
+        return { success: true };
+      }
+      showNotification(data.message || 'Failed to add internal note', 'error');
+      return { success: false };
+    } catch (error) {
+      showNotification('Error adding internal note', 'error');
+      return { success: false };
+    }
+  };
+
+  const deleteInternalNote = async (id, noteId) => {
+    try {
+      const res = await adminFetch(`${API_URL}/api/admin/suggestions/${id}/internal-notes/${noteId}`, {
+        method: 'DELETE'
+      });
+      const data = await res.json();
+      if (data.success && data.data) {
+        showNotification('Internal note deleted');
+        setSuggestions(prev => {
+          const next = prev.map(s => (s._id === id ? data.data : s));
+          patchAdminCache({ suggestions: next, suggestionsAt: Date.now(), activityLogsAt: 0, activityStatsAt: 0 });
+          return next;
+        });
+        if (selectedSuggestion?._id === id) {
+          setSelectedSuggestion(data.data);
+        }
+        return { success: true };
+      }
+      showNotification(data.message || 'Failed to delete internal note', 'error');
+      return { success: false };
+    } catch (error) {
+      showNotification('Error deleting internal note', 'error');
+      return { success: false };
     }
   };
 
@@ -1309,7 +1583,8 @@ function AdminPanel() {
       await logout();
     }
 
-    // Clear admin session data (including session-scoped 2FA token)
+    // Clear admin session data (including session-scoped 2FA token and cached admin snapshot)
+    clearAdminCache();
     sessionStorage.removeItem('adminInfo');
     sessionStorage.removeItem('innovoice_admin_2fa_token');
     setIsAuthenticated(false);
@@ -1359,6 +1634,8 @@ function AdminPanel() {
       'permanent_delete': 'permanently deleted',
       'empty_trash': 'emptied trash',
       'mark_read': 'marked as read',
+      'add_internal_note': 'added internal officer note',
+      'delete_internal_note': 'deleted internal officer note',
       '2fa_enabled': 'enabled two-factor authentication',
       '2fa_disabled': 'disabled two-factor authentication',
       '2fa_verified': 'verified 2FA sign-in',
@@ -1397,6 +1674,10 @@ function AdminPanel() {
         return { label: 'Viewed Suggestion', color: '#374151', bg: '#F1F5F9', border: '#CBD5E1', icon: <IconEye size={14} />, category: 'status' };
       case 'mark_read':
         return { label: 'Marked as Read', color: '#374151', bg: '#F1F5F9', border: '#CBD5E1', icon: <IconCheck size={14} />, category: 'status' };
+      case 'add_internal_note':
+        return { label: 'Internal Note Added', color: '#B45309', bg: '#FEF3C7', border: '#FDE68A', icon: <IconShieldLock size={14} />, category: 'status' };
+      case 'delete_internal_note':
+        return { label: 'Internal Note Deleted', color: '#475569', bg: '#F1F5F9', border: '#CBD5E1', icon: <IconTrash size={14} />, category: 'triage' };
       case '2fa_enabled':
         return { label: '2FA Enabled', color: '#03543F', bg: '#DEF7EC', border: '#BCF0DA', icon: <IconShieldCheck size={14} />, category: 'auth' };
       case '2fa_disabled':
@@ -1428,53 +1709,26 @@ function AdminPanel() {
     return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
   };
 
-  // Known Google admin directory for authentic Gmail profiles
-  const GOOGLE_ADMIN_PROFILES = {
-    'montellano.marco.c@gmail.com': {
-      name: 'Marco Montellano',
-      picture: 'https://lh3.googleusercontent.com/a/ACg8ocJxhyAEyQtkAR8owBo613vu72QEWt0z72RkHcEmRtpXheoK1StZ=s96-c'
-    },
-    'montellanomarco.it@gmail.com': {
-      name: 'Marco Montellano',
-      picture: 'https://lh3.googleusercontent.com/a/ACg8ocJjHAnmj6yh-5MX8ssOke_sKS384hXX44L9GxDI48X43TqudLcH=s96-c'
-    },
-    'macoyzzz333@gmail.com': {
-      name: 'Macoy',
-      picture: 'https://lh3.googleusercontent.com/a/ACg8ocLAje_L8F0z606JOq-Ee3ZrTirz3XtlrZOJYucDuRUJGCtAJg=s96-c'
-    }
-  };
-
   const getLogAdminAvatar = (log) => {
     if (!log) return null;
     if (log.adminPicture) return log.adminPicture;
 
     const email = (log.adminEmail || '').toLowerCase().trim();
-    if (email && GOOGLE_ADMIN_PROFILES[email]) {
-      return GOOGLE_ADMIN_PROFILES[email].picture;
-    }
 
-    if (student?.picture && (email === student?.email?.toLowerCase() || log.adminRole === adminInfo?.role || log.adminLabel === adminInfo?.label)) {
+    if (student?.picture && ((email && email === student?.email?.toLowerCase()) || log.adminRole === adminInfo?.role || log.adminLabel === adminInfo?.label)) {
       return student.picture;
     }
-    if (adminInfo?.picture && (email === adminInfo?.email?.toLowerCase() || log.adminRole === adminInfo?.role || log.adminLabel === adminInfo?.label)) {
+    if (adminInfo?.picture && ((email && email === adminInfo?.email?.toLowerCase()) || log.adminRole === adminInfo?.role || log.adminLabel === adminInfo?.label)) {
       return adminInfo.picture;
     }
 
     // Check online admins
     const matchedOnline = onlineAdmins.find(a => 
-      (a.email && a.email.toLowerCase() === email) || 
+      (email && a.email && a.email.toLowerCase() === email) || 
       (a.role && a.role === log.adminRole) || 
       (a.label && a.label === log.adminLabel)
     );
     if (matchedOnline?.picture) return matchedOnline.picture;
-
-    // Role-based fallbacks to known Google accounts
-    if (log.adminRole === 'developer') {
-      return GOOGLE_ADMIN_PROFILES['montellano.marco.c@gmail.com'].picture;
-    }
-    if (log.adminLabel === 'President' || log.adminRole === 'executive') {
-      return GOOGLE_ADMIN_PROFILES['montellanomarco.it@gmail.com'].picture;
-    }
 
     return null;
   };
@@ -1484,22 +1738,12 @@ function AdminPanel() {
     if (log.adminName) return log.adminName;
 
     const email = (log.adminEmail || '').toLowerCase().trim();
-    if (email && GOOGLE_ADMIN_PROFILES[email]) {
-      return GOOGLE_ADMIN_PROFILES[email].name;
-    }
 
-    if (student?.name && (email === student?.email?.toLowerCase() || log.adminRole === adminInfo?.role || log.adminLabel === adminInfo?.label)) {
+    if (student?.name && ((email && email === student?.email?.toLowerCase()) || log.adminRole === adminInfo?.role || log.adminLabel === adminInfo?.label)) {
       return student.name;
     }
     if (adminInfo?.name && (log.adminRole === adminInfo?.role || log.adminLabel === adminInfo?.label)) {
       return adminInfo.name;
-    }
-
-    if (log.adminRole === 'developer') {
-      return 'Marco Montellano';
-    }
-    if (log.adminLabel === 'President') {
-      return 'Marco Montellano';
     }
 
     return log.adminLabel || log.adminRole?.replace('_', ' ') || 'SSG Admin';
@@ -2074,8 +2318,12 @@ function AdminPanel() {
         {/* Sidebar */}
         <aside
           className={`admin-sidebar ${mobileSidebarOpen ? 'mobile-open' : ''} ${sidebarHovered ? 'sidebar-hovered' : 'sidebar-collapsed'}`}
-          onMouseEnter={() => setSidebarHovered(true)}
-          onMouseLeave={() => setSidebarHovered(false)}
+          onMouseEnter={() => {
+            if (window.innerWidth > 900) setSidebarHovered(true);
+          }}
+          onMouseLeave={() => {
+            if (window.innerWidth > 900) setSidebarHovered(false);
+          }}
         >
           <div className="sidebar-header">
             <div className="brand">
@@ -2104,7 +2352,10 @@ function AdminPanel() {
             <button
               type="button"
               className="portal-switch-btn"
-              onClick={() => navigate('/')}
+              onClick={() => {
+                setMobileSidebarOpen(false);
+                navigate('/');
+              }}
               title="Switch to Student Portal (keeps admin session active)"
             >
               <span className="nav-icon-slot">
@@ -2117,7 +2368,10 @@ function AdminPanel() {
           <nav className="sidebar-nav">
             <button
               className={`nav-item ${activeTab === 'dashboard' ? 'active' : ''}`}
-              onClick={() => setActiveTab('dashboard')}
+              onClick={() => {
+                setActiveTab('dashboard');
+                setMobileSidebarOpen(false);
+              }}
               title="Dashboard Overview"
             >
               <span className="nav-icon-slot">
@@ -2128,7 +2382,10 @@ function AdminPanel() {
 
             <button
               className={`nav-item ${activeTab === 'suggestions' ? 'active' : ''} ${unreadCount > 0 ? 'has-unread' : ''}`}
-              onClick={() => setActiveTab('suggestions')}
+              onClick={() => {
+                setActiveTab('suggestions');
+                setMobileSidebarOpen(false);
+              }}
               title="Review Suggestions"
             >
               <span className="nav-icon-slot nav-icon-wrapper">
@@ -2141,7 +2398,10 @@ function AdminPanel() {
 
             <button
               className={`nav-item ${activeTab === 'activity' ? 'active' : ''}`}
-              onClick={() => setActiveTab('activity')}
+              onClick={() => {
+                setActiveTab('activity');
+                setMobileSidebarOpen(false);
+              }}
               title="Activity Logs"
             >
               <span className="nav-icon-slot">
@@ -2152,15 +2412,16 @@ function AdminPanel() {
 
             <button
               className={`nav-item ${activeTab === 'settings' ? 'active' : ''}`}
-              onClick={() => setActiveTab('settings')}
-              title="Admin Settings & 2FA Security"
+              onClick={() => {
+                setActiveTab('settings');
+                setMobileSidebarOpen(false);
+              }}
+              title="Admin Settings"
             >
-              <span className="nav-icon-slot nav-icon-wrapper">
+              <span className="nav-icon-slot">
                 <IconSettings size={20} />
-                {twoFactorEnabled && <span className="twofa-active-dot" aria-label="2FA Active" />}
               </span>
               <span className="nav-label">Settings</span>
-              {twoFactorEnabled && <span className="nav-badge twofa-pill">2FA</span>}
             </button>
           </nav>
 
@@ -2274,1983 +2535,156 @@ function AdminPanel() {
         {/* Main Content */}
         <main className="admin-main">
 
-          {/* Dashboard Tab */}
+          {/* Dashboard Tab (Actionable Command Overview) */}
           {activeTab === 'dashboard' && (
-            (statsLoading && !stats?.total) ? (
-              <div className="dashboard-content">
-                {renderDashboardSkeleton()}
-              </div>
-            ) : (
-              <div className="dashboard-content">
-                {/* Institutional Welcome Banner */}
-              <div className="dashboard-welcome-banner">
-                <div className="welcome-left">
-                  <div className="welcome-badge">
-                    <IconSchool size={14} />
-                    <span>CTU Daanbantayan Campus • SSG Administration</span>
-                  </div>
-                  <h2 className="welcome-title">
-                    Welcome back, {student?.name ? student.name.split(' ')[0] : (adminInfo?.label || 'Officer')}!
-                  </h2>
-                  <p className="welcome-subtitle">
-                    Real-time overview of student feedback, voice suggestions, and institutional resolution metrics.
-                  </p>
-                </div>
-                <div className="welcome-actions">
-                  <button
-                    type="button"
-                    className="btn-quick-triage"
-                    onClick={() => setActiveTab('suggestions')}
-                  >
-                    <IconInbox size={16} />
-                    <span>Review Suggestions ({unreadCount})</span>
-                  </button>
-
-                  <div className="sync-control-group">
-                    <div className="sync-status-badge">
-                      <span className="sync-pulse-dot" />
-                      <span className="sync-label">Live</span>
-                      <span className="sync-time">{formatSyncedTime(lastSynced)}</span>
-                    </div>
-
-                    <button
-                      type="button"
-                      className={`btn-sync-action ${dashboardRefreshing ? 'refreshing' : ''}`}
-                      disabled={dashboardRefreshing}
-                      onClick={async () => {
-                        setDashboardRefreshing(true);
-                        await Promise.all([fetchStats(), fetchSuggestions()]);
-                        setLastSynced(new Date());
-                        setDashboardRefreshing(false);
-                      }}
-                      title="Sync latest suggestions & metrics"
-                    >
-                      <IconRefresh size={15} className={`sync-icon ${dashboardRefreshing ? 'spinning' : ''}`} />
-                      <span>{dashboardRefreshing ? 'Syncing...' : 'Refresh'}</span>
-                    </button>
-                  </div>
-                </div>
-              </div>
-
-              {/* Enhanced Stats Metrics Grid */}
-              <div className="stats-grid">
-                <div className="stat-card total">
-                  <div className="stat-icon">
-                    <IconInbox size={26} />
-                  </div>
-                  <div className="stat-info">
-                    <span className="stat-value">{stats?.total ?? 0}</span>
-                    <span className="stat-label">Total Submissions</span>
-                  </div>
-                  <span className="stat-chip total">All Time</span>
-                </div>
-
-                <div className="stat-card recent">
-                  <div className="stat-icon">
-                    <IconClock size={26} />
-                  </div>
-                  <div className="stat-info">
-                    <span className="stat-value">{stats?.recentCount ?? 0}</span>
-                    <span className="stat-label">Recent Submissions</span>
-                  </div>
-                  <span className="stat-chip recent">Last 7 Days</span>
-                </div>
-
-                <div className="stat-card resolution">
-                  <div className="stat-icon">
-                    <IconTrendingUp size={26} />
-                  </div>
-                  <div className="stat-info">
-                    <span className="stat-value">
-                      {Math.round((((stats?.byStatus?.find(s => s._id === 'resolved')?.count || 0) + (stats?.byStatus?.find(s => s._id === 'action_taken')?.count || 0)) / (stats?.total || 1)) * 100)}%
-                    </span>
-                    <span className="stat-label">Resolution Rate</span>
-                  </div>
-                  <span className="stat-chip resolution">Actioned / Resolved</span>
-                </div>
-
-                <div className="stat-card anonymous">
-                  <div className="stat-icon">
-                    <IconShieldLock size={26} />
-                  </div>
-                  <div className="stat-info">
-                    <span className="stat-value">{stats?.anonymousCount ?? 0}</span>
-                    <span className="stat-label">Anonymous Voice</span>
-                  </div>
-                  <span className="stat-chip anonymous">Shielded Identity</span>
-                </div>
-
-                <div className="stat-card identified">
-                  <div className="stat-icon">
-                    <IconUser size={26} />
-                  </div>
-                  <div className="stat-info">
-                    <span className="stat-value">{stats?.identifiedCount ?? 0}</span>
-                    <span className="stat-label">Verified Students</span>
-                  </div>
-                  <span className="stat-chip identified">Direct Follow-up</span>
-                </div>
-              </div>
-
-              <div className="charts-row">
-                <div className="chart-card">
-                  <h3>By Category</h3>
-                  <div className="bar-chart">
-                    {(stats?.byCategory || []).map(item => (
-                      <div key={item._id} className="bar-item">
-                        <span className="bar-label">{item._id}</span>
-                        <div className="bar-track">
-                          <div
-                            className="bar-fill"
-                            style={{ width: `${(item.count / (stats?.total || 1)) * 100}%` }}
-                          />
-                        </div>
-                        <span className="bar-value">{item.count}</span>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-
-                <div className="chart-card">
-                  <h3>By Status</h3>
-                  <div className="status-chart">
-                    {(stats?.byStatus || []).map(item => {
-                      const statusInfo = getStatusInfo(item._id);
-                      return (
-                        <div key={item._id} className="status-item">
-                          <span className="status-dot" style={{ background: statusInfo.color }} />
-                          <span className="status-label">{statusInfo.label}</span>
-                          <span className="status-count">{item.count}</span>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
-              </div>
-            </div>
-            )
+            <AdminDashboard
+              stats={stats}
+              statsLoading={statsLoading}
+              suggestions={suggestions}
+              unreadCount={unreadCount}
+              student={student}
+              adminInfo={adminInfo}
+              lastSynced={lastSynced}
+              dashboardRefreshing={dashboardRefreshing}
+              formatSyncedTime={formatSyncedTime}
+              formatRelativeTime={formatRelativeTime}
+              onRefresh={async () => {
+                setDashboardRefreshing(true);
+                await Promise.all([fetchStats(), fetchSuggestions()]);
+                setLastSynced(new Date());
+                setDashboardRefreshing(false);
+              }}
+              onNavigateSuggestions={(overrides = {}) => {
+                updateFilters({
+                  category: 'all',
+                  status: 'all',
+                  priority: 'all',
+                  unread: false,
+                  search: '',
+                  datePreset: 'all',
+                  dateFrom: '',
+                  dateTo: '',
+                  sort: 'newest',
+                  view: 'active',
+                  identity: 'all',
+                  ...overrides
+                });
+                setActiveTab('suggestions');
+              }}
+              onOpenSuggestion={(item) => {
+                setSelectedSuggestion(item);
+                if (item?._id) {
+                  markAsRead(item._id);
+                }
+                setActiveTab('suggestions');
+              }}
+            />
           )}
 
-          {/* Suggestions Tab */}
+          {/* Suggestions Tab (Modern Linear / Plain Triage Inbox) */}
           {activeTab === 'suggestions' && (
-            <div className="suggestions-content">
-              <div className="content-header suggestions-header-with-views">
-                <div className="header-titles">
-                  <h2>Manage Suggestions</h2>
-                  <p className="header-subtitle">
-                    {filters.view === 'trash'
-                      ? 'Review and restore deleted suggestions before permanent deletion.'
-                      : filters.view === 'archived'
-                      ? 'Archived suggestions saved for official campus records.'
-                      : 'Active student suggestions, concerns, and feedback.'}
-                  </p>
-                </div>
-
-                {/* 3-View Segmented Switcher: Inbox, Archive, Trash */}
-                <div className="suggestions-view-switcher">
-                  <button
-                    type="button"
-                    className={`view-switch-btn ${filters.view === 'active' || !filters.view ? 'active' : ''}`}
-                    onClick={() => {
-                      updateFilters(prev => ({ ...prev, view: 'active' }));
-                      setSelectedIds([]);
-                      setSelectedSuggestion(null);
-                    }}
-                  >
-                    <IconInbox size={16} />
-                    <span>Inbox</span>
-                    <span className="view-count-badge active">{stats?.activeCount ?? pagination.total}</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    className={`view-switch-btn ${filters.view === 'archived' ? 'active' : ''}`}
-                    onClick={() => {
-                      updateFilters(prev => ({ ...prev, view: 'archived' }));
-                      setSelectedIds([]);
-                      setSelectedSuggestion(null);
-                    }}
-                  >
-                    <IconArchive size={16} />
-                    <span>Archived</span>
-                    <span className="view-count-badge archived">{stats?.archivedCount ?? 0}</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    className={`view-switch-btn trash ${filters.view === 'trash' ? 'active' : ''}`}
-                    onClick={() => {
-                      updateFilters(prev => ({ ...prev, view: 'trash' }));
-                      setSelectedIds([]);
-                      setSelectedSuggestion(null);
-                    }}
-                  >
-                    <IconTrash size={16} />
-                    <span>Trash</span>
-                    <span className="view-count-badge trash">{stats?.trashCount ?? stats?.deletedCount ?? 0}</span>
-                  </button>
-                </div>
-              </div>
-
-              {/* Filters */}
-              <div className="filters-bar">
-                <div className={`search-input-wrapper ${searchExpanded ? 'expanded' : ''}`}>
-                  <button
-                    className="search-toggle"
-                    onClick={() => setSearchExpanded(!searchExpanded)}
-                    aria-label="Toggle search"
-                  >
-                    <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor">
-                      <path d="M15.5 14h-.79l-.28-.27A6.471 6.471 0 0016 9.5 6.5 6.5 0 109.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z" />
-                    </svg>
-                  </button>
-                  <input
-                    type="text"
-                    placeholder="Search suggestions..."
-                    value={filters.search}
-                    onChange={(e) => updateFilters(prev => ({ ...prev, search: e.target.value }))}
-                    onKeyDown={(e) => e.key === 'Enter' && fetchSuggestions()}
-                    onFocus={() => setSearchExpanded(true)}
-                    onBlur={(e) => {
-                      if (!e.target.value) setSearchExpanded(false);
-                    }}
-                  />
-                  {filters.search && (
-                    <button
-                      className="search-clear"
-                      onClick={() => {
-                        updateFilters(prev => ({ ...prev, search: '' }));
-                        setSearchExpanded(false);
-                      }}
-                      aria-label="Clear search"
-                    >
-                      <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor">
-                        <path d="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z" />
-                      </svg>
-                    </button>
-                  )}
-                </div>
-
-                {/* Cascading Category + Status Filter */}
-                {filterDropdownOpen && (
-                  <div className="filter-overlay" onClick={() => setFilterDropdownOpen(false)} />
-                )}
-                <div
-                  className={`cascading-filter ${filterDropdownOpen ? 'open' : ''}`}
-                  onMouseLeave={() => setHoveredCategory(null)}
-                >
-                  <div
-                    className="filter-trigger"
-                    onClick={() => {
-                      const wasOpen = filterDropdownOpen;
-                      closeAllDropdowns();
-                      if (!wasOpen) setFilterDropdownOpen(true);
-                    }}
-                  >
-                    <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" className="filter-icon">
-                      <path d="M10 18h4v-2h-4v2zM3 6v2h18V6H3zm3 7h12v-2H6v2z" />
-                    </svg>
-                    <span className="filter-value">
-                      {filters.category === 'all' && filters.status === 'all'
-                        ? 'All Filters'
-                        : `${filters.category !== 'all' ? getCategoryInfo(filters.category).label : 'All'}${filters.status !== 'all' ? ` • ${getStatusInfo(filters.status).label}` : ''}`
-                      }
-                    </span>
-                    {(filters.category !== 'all' || filters.status !== 'all') && (
-                      <span className="active-filter-badge">{(filters.category !== 'all' ? 1 : 0) + (filters.status !== 'all' ? 1 : 0)}</span>
-                    )}
-                    <span className="filter-arrow">
-                      <svg viewBox="0 0 24 24" width="18" height="18">
-                        <path fill="currentColor" d="M7 10l5 5 5-5z" />
-                      </svg>
-                    </span>
-                  </div>
-
-                  <div className="filter-dropdown">
-                    <div className="filter-categories">
-                      <div className="filter-section-title">
-                        <span className="section-title-icon"><IconFolder size={14} /></span>
-                        <span className="section-title-text">Category</span>
-                      </div>
-                      {CATEGORY_OPTIONS.map(cat => (
-                        <div
-                          key={cat.value}
-                          className={`filter-category-item ${filters.category === cat.value ? 'selected' : ''} ${hoveredCategory === cat.value ? 'hovered' : ''}`}
-                          onMouseEnter={() => {
-                            if (window.innerWidth > 768) {
-                              setHoveredCategory(cat.value);
-                            }
-                          }}
-                          onClick={() => {
-                            if (cat.value === 'all') {
-                              updateFilters(prev => ({ ...prev, category: 'all', status: 'all' }));
-                              setFilterDropdownOpen(false);
-                              setHoveredCategory(null);
-                            } else if (window.innerWidth <= 768) {
-                              // On mobile/touch: first tap expands statuses, tapping active category again applies it
-                              if (hoveredCategory === cat.value) {
-                                updateFilters(prev => ({ ...prev, category: cat.value, status: 'all' }));
-                                setFilterDropdownOpen(false);
-                                setHoveredCategory(null);
-                              } else {
-                                setHoveredCategory(cat.value);
-                              }
-                            } else {
-                              // On desktop: clicking category directly filters by that category (all statuses)
-                              updateFilters(prev => ({ ...prev, category: cat.value, status: 'all' }));
-                              setFilterDropdownOpen(false);
-                              setHoveredCategory(null);
-                            }
-                          }}
-                        >
-                          <span className="category-icon">{renderCategoryIcon(cat.value, 16)}</span>
-                          <span className="category-label">{cat.label}</span>
-                          {cat.value !== 'all' && (
-                            <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" className="arrow-icon">
-                              <path d="M10 6L8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6z" />
-                            </svg>
-                          )}
-                          {filters.category === cat.value && filters.status === 'all' && (
-                            <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" className="check-icon">
-                              <path d="M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z" />
-                            </svg>
-                          )}
-                        </div>
-                      ))}
-                    </div>
-
-                    {/* Status Sub-menu */}
-                    {hoveredCategory && hoveredCategory !== 'all' && (
-                      <div className="filter-statuses">
-                        <div className="filter-section-title">
-                          <span className="section-title-icon">{renderCategoryIcon(hoveredCategory, 14)}</span>
-                          <span className="section-title-text">{getCategoryInfo(hoveredCategory).label} Status</span>
-                        </div>
-                        <div
-                          className={`filter-status-item ${filters.category === hoveredCategory && filters.status === 'all' ? 'selected' : ''}`}
-                          onClick={() => {
-                            updateFilters(prev => ({ ...prev, category: hoveredCategory, status: 'all' }));
-                            setFilterDropdownOpen(false);
-                            setHoveredCategory(null);
-                          }}
-                        >
-                          <span className="status-dot all"></span>
-                          <span>All Status</span>
-                          {filters.category === hoveredCategory && filters.status === 'all' && (
-                            <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" className="check-icon">
-                              <path d="M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z" />
-                            </svg>
-                          )}
-                        </div>
-                        {STATUS_OPTIONS.map(status => (
-                          <div
-                            key={status.value}
-                            className={`filter-status-item ${filters.category === hoveredCategory && filters.status === status.value ? 'selected' : ''}`}
-                            onClick={() => {
-                              updateFilters(prev => ({ ...prev, category: hoveredCategory, status: status.value }));
-                              setFilterDropdownOpen(false);
-                              setHoveredCategory(null);
-                            }}
-                          >
-                            <span className="status-dot" style={{ background: status.color }}></span>
-                            <span>{status.label}</span>
-                            {filters.category === hoveredCategory && filters.status === status.value && (
-                              <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" className="check-icon">
-                                <path d="M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z" />
-                              </svg>
-                            )}
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                </div>
-
-                {/* Date Range Dropdown */}
-                <div className={`custom-select date-select ${dateDropdownOpen ? 'open' : ''} ${filters.datePreset === 'custom' && (filters.dateFrom || filters.dateTo) ? 'has-custom-range' : ''}`}>
-                  <div
-                    className="select-trigger"
-                    onClick={() => {
-                      const wasOpen = dateDropdownOpen;
-                      closeAllDropdowns();
-                      if (!wasOpen) setDateDropdownOpen(true);
-                    }}
-                  >
-                    <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" className="select-icon">
-                      <path d="M19 4h-1V2h-2v2H8V2H6v2H5c-1.11 0-1.99.9-1.99 2L3 20a2 2 0 002 2h14c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2zm0 16H5V9h14v11zM9 11H7v2h2v-2zm4 0h-2v2h2v-2zm4 0h-2v2h2v-2z" />
-                    </svg>
-                    <span className="select-value">
-                      {filters.datePreset === 'custom' && (filters.dateFrom || filters.dateTo)
-                        ? `${filters.dateFrom ? new Date(filters.dateFrom).toLocaleDateString() : '...'} - ${filters.dateTo ? new Date(filters.dateTo).toLocaleDateString() : '...'}`
-                        : DATE_PRESETS.find(opt => opt.value === filters.datePreset)?.label || 'All Time'
-                      }
-                    </span>
-                    {filters.datePreset === 'custom' && (filters.dateFrom || filters.dateTo) && (
-                      <span className="custom-range-badge">Custom</span>
-                    )}
-                    <span className="select-arrow">
-                      <svg viewBox="0 0 24 24" width="18" height="18">
-                        <path fill="currentColor" d="M7 10l5 5 5-5z" />
-                      </svg>
-                    </span>
-                  </div>
-                  <div className="select-options date-options">
-                    {DATE_PRESETS.map(opt => (
-                      <div
-                        key={opt.value}
-                        className={`date-option ${filters.datePreset === opt.value ? 'selected' : ''} ${opt.value === 'custom' ? 'custom-option' : ''}`}
-                        onClick={() => {
-                          if (opt.value === 'custom') {
-                            setTempDateFrom(filters.dateFrom ? filters.dateFrom.split('T')[0] : '');
-                            setTempDateTo(filters.dateTo ? filters.dateTo.split('T')[0] : '');
-                            setDateRangeModalOpen(true);
-                            setDateDropdownOpen(false);
-                          } else {
-                            updateFilters(prev => ({ ...prev, datePreset: opt.value, dateFrom: '', dateTo: '' }));
-                            setDateDropdownOpen(false);
-                          }
-                        }}
-                      >
-                        <div className="date-option-icon">
-                          {opt.icon === 'infinity' && (
-                            <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor">
-                              <path d="M18.6 6.62c-1.44 0-2.8.56-3.77 1.53L12 10.66 10.48 12h.01L7.8 14.39c-.64.64-1.49.99-2.4.99-1.87 0-3.39-1.51-3.39-3.38S3.53 8.62 5.4 8.62c.91 0 1.76.35 2.44 1.03l1.13 1 1.51-1.34L9.22 8.2C8.2 7.18 6.84 6.62 5.4 6.62 2.42 6.62 0 9.04 0 12s2.42 5.38 5.4 5.38c1.44 0 2.8-.56 3.77-1.53l2.83-2.5.01.01L13.52 12h-.01l2.69-2.39c.64-.64 1.49-.99 2.4-.99 1.87 0 3.39 1.51 3.39 3.38s-1.52 3.38-3.39 3.38c-.9 0-1.76-.35-2.44-1.03l-1.14-1.01-1.51 1.34 1.27 1.12c1.02 1.01 2.37 1.57 3.82 1.57 2.98 0 5.4-2.41 5.4-5.38s-2.42-5.37-5.4-5.37z" />
-                            </svg>
-                          )}
-                          {opt.icon === 'sun' && (
-                            <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor">
-                              <path d="M12 7c-2.76 0-5 2.24-5 5s2.24 5 5 5 5-2.24 5-5-2.24-5-5-5zM2 13h2c.55 0 1-.45 1-1s-.45-1-1-1H2c-.55 0-1 .45-1 1s.45 1 1 1zm18 0h2c.55 0 1-.45 1-1s-.45-1-1-1h-2c-.55 0-1 .45-1 1s.45 1 1 1zM11 2v2c0 .55.45 1 1 1s1-.45 1-1V2c0-.55-.45-1-1-1s-1 .45-1 1zm0 18v2c0 .55.45 1 1 1s1-.45 1-1v-2c0-.55-.45-1-1-1s-1 .45-1 1zM5.99 4.58a.996.996 0 00-1.41 0 .996.996 0 000 1.41l1.06 1.06c.39.39 1.03.39 1.41 0s.39-1.03 0-1.41L5.99 4.58zm12.37 12.37a.996.996 0 00-1.41 0 .996.996 0 000 1.41l1.06 1.06c.39.39 1.03.39 1.41 0a.996.996 0 000-1.41l-1.06-1.06zm1.06-10.96a.996.996 0 000-1.41.996.996 0 00-1.41 0l-1.06 1.06c-.39.39-.39 1.03 0 1.41s1.03.39 1.41 0l1.06-1.06zM7.05 18.36a.996.996 0 000-1.41.996.996 0 00-1.41 0l-1.06 1.06c-.39.39-.39 1.03 0 1.41s1.03.39 1.41 0l1.06-1.06z" />
-                            </svg>
-                          )}
-                          {opt.icon === 'clock' && (
-                            <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor">
-                              <path d="M11.99 2C6.47 2 2 6.48 2 12s4.47 10 9.99 10C17.52 22 22 17.52 22 12S17.52 2 11.99 2zM12 20c-4.42 0-8-3.58-8-8s3.58-8 8-8 8 3.58 8 8-3.58 8-8 8zm.5-13H11v6l5.25 3.15.75-1.23-4.5-2.67z" />
-                            </svg>
-                          )}
-                          {opt.icon === 'week' && (
-                            <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor">
-                              <path d="M19 4h-1V2h-2v2H8V2H6v2H5c-1.11 0-1.99.9-1.99 2L3 20a2 2 0 002 2h14c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2zm0 16H5V9h14v11zM7 11h5v5H7z" />
-                            </svg>
-                          )}
-                          {opt.icon === 'calendar' && (
-                            <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor">
-                              <path d="M19 4h-1V2h-2v2H8V2H6v2H5c-1.11 0-1.99.9-1.99 2L3 20a2 2 0 002 2h14c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2zm0 16H5V9h14v11zM9 11H7v2h2v-2zm4 0h-2v2h2v-2zm4 0h-2v2h2v-2z" />
-                            </svg>
-                          )}
-                          {opt.icon === 'quarter' && (
-                            <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor">
-                              <path d="M19 3H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm0 16H5V5h14v14zM7 10h2v7H7zm4-3h2v10h-2zm4 6h2v4h-2z" />
-                            </svg>
-                          )}
-                          {opt.icon === 'year' && (
-                            <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor">
-                              <path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-1 17.93c-3.95-.49-7-3.85-7-7.93 0-.62.08-1.21.21-1.79L9 15v1c0 1.1.9 2 2 2v1.93zm6.9-2.54c-.26-.81-1-1.39-1.9-1.39h-1v-3c0-.55-.45-1-1-1H8v-2h2c.55 0 1-.45 1-1V7h2c1.1 0 2-.9 2-2v-.41c2.93 1.19 5 4.06 5 7.41 0 2.08-.8 3.97-2.1 5.39z" />
-                            </svg>
-                          )}
-                          {opt.icon === 'custom' && (
-                            <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor">
-                              <path d="M19 4h-1V2h-2v2H8V2H6v2H5c-1.11 0-1.99.9-1.99 2L3 20a2 2 0 002 2h14c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2zm0 16H5V9h14v11zm-4.5-7.5l-5 5-2.5-2.5 1.41-1.41 1.09 1.09 3.59-3.59z" />
-                            </svg>
-                          )}
-                        </div>
-                        <div className="date-option-content">
-                          <span className="date-option-label">{opt.label}</span>
-                          <span className="date-option-desc">{opt.desc}</span>
-                        </div>
-                        {filters.datePreset === opt.value && (
-                          <div className="date-option-check">
-                            <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor">
-                              <path d="M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z" />
-                            </svg>
-                          </div>
-                        )}
-                      </div>
-                    ))}
-                  </div>
-                </div>
-
-                {/* Sort Dropdown */}
-                <div className={`custom-select sort-select ${sortDropdownOpen ? 'open' : ''}`}>
-                  <div
-                    className="select-trigger"
-                    onClick={() => {
-                      const wasOpen = sortDropdownOpen;
-                      closeAllDropdowns();
-                      if (!wasOpen) setSortDropdownOpen(true);
-                    }}
-                  >
-                    <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" className="select-icon">
-                      <path d="M3 18h6v-2H3v2zM3 6v2h18V6H3zm0 7h12v-2H3v2z" />
-                    </svg>
-                    <span className="select-value">
-                      {SORT_OPTIONS.find(opt => opt.value === filters.sort)?.label || 'Newest First'}
-                    </span>
-                    <span className="select-arrow">
-                      <svg viewBox="0 0 24 24" width="18" height="18">
-                        <path fill="currentColor" d="M7 10l5 5 5-5z" />
-                      </svg>
-                    </span>
-                  </div>
-                  <div className="select-options">
-                    {SORT_OPTIONS.map(opt => (
-                      <div
-                        key={opt.value}
-                        className={`select-option ${filters.sort === opt.value ? 'selected' : ''}`}
-                        onClick={() => {
-                          updateFilters(prev => ({ ...prev, sort: opt.value }));
-                          setSortDropdownOpen(false);
-                        }}
-                      >
-                        <span className="sort-icon">{renderSortIcon(opt.value, 16)}</span>
-                        <span>{opt.label}</span>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-
-                {/* Identity Filter Dropdown */}
-                <div className={`custom-select identity-select ${identityDropdownOpen ? 'open' : ''}`}>
-                  <div
-                    className="select-trigger"
-                    onClick={() => {
-                      const wasOpen = identityDropdownOpen;
-                      closeAllDropdowns();
-                      if (!wasOpen) setIdentityDropdownOpen(true);
-                    }}
-                  >
-                    <span className="select-icon">
-                      {renderIdentityIcon(filters.identity, 16)}
-                    </span>
-                    <span className="select-value">
-                      {IDENTITY_OPTIONS.find(opt => opt.value === filters.identity)?.label || 'All Submissions'}
-                    </span>
-                    <span className="select-arrow">
-                      <svg viewBox="0 0 24 24" width="18" height="18">
-                        <path fill="currentColor" d="M7 10l5 5 5-5z" />
-                      </svg>
-                    </span>
-                  </div>
-                  <div className="select-options">
-                    {IDENTITY_OPTIONS.map(opt => (
-                      <div
-                        key={opt.value}
-                        className={`select-option ${filters.identity === opt.value ? 'selected' : ''}`}
-                        onClick={() => {
-                          updateFilters(prev => ({ ...prev, identity: opt.value }));
-                          setIdentityDropdownOpen(false);
-                        }}
-                      >
-                        <span className="identity-icon">{renderIdentityIcon(opt.value, 16)}</span>
-                        <span>{opt.label}</span>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-
-                {/* Clear Filters Button placed right beside the filters bar */}
-                {(filters.category !== 'all' || filters.status !== 'all' || filters.datePreset !== 'all' || filters.search || filters.identity !== 'all') && (
-                  <button
-                    type="button"
-                    className="clear-filters-btn"
-                    onClick={() => updateFilters(prev => ({
-                      ...prev,
-                      category: 'all',
-                      status: 'all',
-                      search: '',
-                      datePreset: 'all',
-                      dateFrom: '',
-                      dateTo: '',
-                      sort: 'newest',
-                      identity: 'all'
-                    }))}
-                    title="Reset all applied filters"
-                  >
-                    <IconX size={15} />
-                    <span>Clear Filters</span>
-                  </button>
-                )}
-              </div>
-
-              {/* Results Info Bar */}
-              <div className="results-info-bar">
-                <div className="results-left">
-                  {/* Select Multiple Toggle Button */}
-                  {suggestions.length > 0 && (
-                    <button
-                      className={`select-multiple-btn ${bulkSelectMode ? 'active' : ''}`}
-                      onClick={toggleBulkSelectMode}
-                    >
-                      {bulkSelectMode ? (
-                        <>
-                          <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor">
-                            <path d="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z" />
-                          </svg>
-                          Cancel
-                        </>
-                      ) : (
-                        <>
-                          <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor">
-                            <path d="M18 7l-1.41-1.41-6.34 6.34 1.41 1.41L18 7zm4.24-1.41L11.66 16.17 7.48 12l-1.41 1.41L11.66 19l12-12-1.42-1.41zM.41 13.41L6 19l1.41-1.41L1.83 12 .41 13.41z" />
-                          </svg>
-                          Select
-                        </>
-                      )}
-                    </button>
-                  )}
-
-                  {/* Select All - Only show when in bulk select mode */}
-                  {bulkSelectMode && suggestions.length > 0 && (
-                    <button
-                      className="select-all-btn"
-                      onClick={toggleSelectAll}
-                    >
-                      {selectedIds.length === suggestions.length ? (
-                        <>
-                          <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor">
-                            <path d="M19 3H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm-9 14l-5-5 1.41-1.41L10 14.17l7.59-7.59L19 8l-9 9z" />
-                          </svg>
-                          Deselect All
-                        </>
-                      ) : (
-                        <>
-                          <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor">
-                            <path d="M19 5v14H5V5h14m0-2H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2z" />
-                          </svg>
-                          Select All
-                        </>
-                      )}
-                    </button>
-                  )}
-
-                  <span className="results-count">
-                    {pagination.total > 0 ? (
-                      pagination.pages === 1 ? (
-                        <>
-                          <strong>{pagination.total}</strong>{' '}
-                          {filters.view === 'trash' ? 'trashed ' : (filters.view === 'archived' ? 'archived ' : 'active ')}
-                          suggestion{pagination.total !== 1 ? 's' : ''}
-                        </>
-                      ) : (
-                        <>
-                          Showing {((pagination.page - 1) * pagination.limit) + 1}-{Math.min(pagination.page * pagination.limit, pagination.total)} of{' '}
-                          <strong>{pagination.total.toLocaleString()}</strong>{' '}
-                          {filters.view === 'trash' ? 'trashed ' : (filters.view === 'archived' ? 'archived ' : 'active ')}
-                          suggestions
-                        </>
-                      )
-                    ) : (
-                      filters.view === 'trash'
-                        ? 'Trash is empty'
-                        : filters.view === 'archived'
-                        ? 'No archived suggestions'
-                        : 'No active suggestions found'
-                    )}
-                  </span>
-
-                  {/* Empty Trash Action Button (Shown only in Trash View when items exist) */}
-                  {filters.view === 'trash' && (stats?.trashCount > 0 || suggestions.length > 0) && (
-                    <button
-                      type="button"
-                      className="btn-empty-trash"
-                      onClick={() => setEmptyTrashModalOpen(true)}
-                      title="Permanently empty all items in trash"
-                    >
-                      <IconTrashX size={15} />
-                      <span>Empty Trash</span>
-                    </button>
-                  )}
-                </div>
-              </div>
-
-              {/* Floating Bulk Action Bar */}
-              {selectedIds.length > 0 && bulkSelectMode && (
-                <div className="bulk-action-bar">
-                  <div className="bulk-info">
-                    <span className="bulk-count">{selectedIds.length}</span>
-                    <span className="bulk-text">selected</span>
-                  </div>
-                  <div className="bulk-actions">
-                    <button className="bulk-btn clear-btn" onClick={() => {
-                      clearSelection();
-                      setBulkSelectMode(false);
-                    }}>
-                      <IconX size={16} />
-                      Cancel
-                    </button>
-
-                    {filters.view === 'trash' ? (
-                      <>
-                        <button
-                          className="bulk-btn restore-btn"
-                          onClick={() => {
-                            setBulkActionType('restore');
-                            setBulkDeleteModalOpen(true);
-                          }}
-                        >
-                          <IconArrowBackUp size={16} />
-                          Restore {selectedIds.length}
-                        </button>
-                        <button
-                          className="bulk-btn delete-btn danger"
-                          onClick={() => {
-                            setBulkActionType('permanent');
-                            setBulkDeleteModalOpen(true);
-                          }}
-                        >
-                          <IconTrashX size={16} />
-                          Delete Permanently
-                        </button>
-                      </>
-                    ) : (
-                      <button
-                        className="bulk-btn delete-btn"
-                        onClick={() => {
-                          setBulkActionType('trash');
-                          setBulkDeleteModalOpen(true);
-                        }}
-                      >
-                        <IconTrash size={16} />
-                        Move {selectedIds.length} to Trash
-                      </button>
-                    )}
-                  </div>
-                </div>
-              )}
-
-              <div className="suggestions-layout">
-                {/* Suggestions List */}
-                <div className="suggestions-list">
-                  {isLoading && suggestions.length === 0 ? (
-                    renderSuggestionsSkeleton()
-                  ) : suggestionsError && suggestions.length === 0 ? (
-                    <div className="empty suggestions-error-state">
-                      <IconAlertTriangle size={28} />
-                      <p>{suggestionsError}</p>
-                      <button
-                        type="button"
-                        className="retry-fetch-btn"
-                        onClick={() => fetchSuggestions()}
-                      >
-                        <IconRefresh size={15} />
-                        <span>Retry</span>
-                      </button>
-                    </div>
-                  ) : suggestions.length === 0 ? (
-                    <div className="empty">No suggestions found</div>
-                  ) : (
-                    suggestions.map(suggestion => {
-                      const statusInfo = getStatusInfo(suggestion.status);
-                      const priorityInfo = getPriorityInfo(suggestion.priority);
-                      const unread = isUnread(suggestion._id);
-                      const isChecked = selectedIds.includes(suggestion._id);
-                      return (
-                        <div
-                          key={suggestion._id}
-                          className={`suggestion-card ${selectedSuggestion?._id === suggestion._id ? 'selected' : ''} ${unread ? 'unread' : ''} ${isChecked ? 'bulk-selected' : ''} ${bulkSelectMode ? 'bulk-mode' : ''}`}
-                          onClick={() => {
-                            if (bulkSelectMode) {
-                              toggleSelectItem(suggestion._id);
-                            } else {
-                              setSelectedSuggestion(suggestion);
-                              markAsRead(suggestion._id);
-                            }
-                          }}
-                        >
-                          {/* Bulk Select Checkbox - Only show in bulk select mode */}
-                          {bulkSelectMode && (
-                            <label
-                              className="bulk-checkbox"
-                              onClick={(e) => e.stopPropagation()}
-                            >
-                              <input
-                                type="checkbox"
-                                checked={isChecked}
-                                onChange={() => toggleSelectItem(suggestion._id)}
-                              />
-                              <span className="checkbox-custom">
-                                <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor">
-                                  <path d="M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z" />
-                                </svg>
-                              </span>
-                            </label>
-                          )}
-                          <div className="card-header">
-                            <span className="tracking-code-wrap">
-                              {unread && <span className="unread-dot" aria-label="Unread suggestion" />}
-                              <span className="tracking-code">{suggestion.trackingCode}</span>
-                            </span>
-                            <span
-                              className="priority-badge"
-                              style={{
-                                background: priorityInfo.bg || priorityInfo.color,
-                                color: priorityInfo.text || '#ffffff',
-                                border: priorityInfo.border || 'none'
-                              }}
-                            >
-                              {priorityInfo.label}
-                            </span>
-                          </div>
-                          <h4 className="card-title">{suggestion.title}</h4>
-                          <div className="card-meta">
-                            <span className="category">
-                              <span className="category-icon">{renderCategoryIcon(suggestion.category, 14)}</span>
-                              <span className="category-text">{getCategoryInfo(suggestion.category).label}</span>
-                            </span>
-                            <span
-                              className="status-badge"
-                              style={{
-                                background: statusInfo.bg || statusInfo.color,
-                                color: statusInfo.text || '#ffffff',
-                                border: statusInfo.border || 'none'
-                              }}
-                            >
-                              {statusInfo.label}
-                            </span>
-                          </div>
-                          <div className="card-footer">
-                            <span className="date">{formatDate(suggestion.createdAt)}</span>
-                            <div className="footer-right">
-                              {suggestion.imageUrl && (
-                                <span className="photo-indicator" title="Photo attachment included">
-                                  <IconEye size={13} />
-                                  <span>Photo</span>
-                                </span>
-                              )}
-                              {suggestion.isAnonymous ? (
-                                <span className="submitter-chip anonymous" title="Submitted Anonymously">
-                                  <IconShieldLock size={12} />
-                                  <span>Anonymous</span>
-                                </span>
-                              ) : (
-                                <span className="submitter-chip verified" title={suggestion.submitter?.email ? `Verified: ${suggestion.submitter.email}` : 'Verified Submitter'}>
-                                  <IconUser size={12} />
-                                  <span>{suggestion.submitter?.name ? suggestion.submitter.name.split(' ')[0] : 'Identified'}</span>
-                                </span>
-                              )}
-                            </div>
-                          </div>
-                        </div>
-                      );
-                    })
-                  )}
-
-                  {/* Pagination */}
-                  {pagination.pages > 1 && (
-                    <div className="pagination">
-                      <button
-                        disabled={pagination.page === 1}
-                        onClick={() => setPagination(prev => ({ ...prev, page: 1 }))}
-                        title="First page"
-                      >
-                        ««
-                      </button>
-                      <button
-                        disabled={pagination.page === 1}
-                        onClick={() => setPagination(prev => ({ ...prev, page: prev.page - 1 }))}
-                      >
-                        ← Prev
-                      </button>
-                      <div className="page-numbers">
-                        {Array.from({ length: Math.min(5, pagination.pages) }, (_, i) => {
-                          let pageNum;
-                          if (pagination.pages <= 5) {
-                            pageNum = i + 1;
-                          } else if (pagination.page <= 3) {
-                            pageNum = i + 1;
-                          } else if (pagination.page >= pagination.pages - 2) {
-                            pageNum = pagination.pages - 4 + i;
-                          } else {
-                            pageNum = pagination.page - 2 + i;
-                          }
-                          return (
-                            <button
-                              key={pageNum}
-                              className={`page-num ${pagination.page === pageNum ? 'active' : ''}`}
-                              onClick={() => setPagination(prev => ({ ...prev, page: pageNum }))}
-                            >
-                              {pageNum}
-                            </button>
-                          );
-                        })}
-                      </div>
-                      <button
-                        disabled={pagination.page === pagination.pages}
-                        onClick={() => setPagination(prev => ({ ...prev, page: prev.page + 1 }))}
-                      >
-                        Next →
-                      </button>
-                      <button
-                        disabled={pagination.page === pagination.pages}
-                        onClick={() => setPagination(prev => ({ ...prev, page: pagination.pages }))}
-                        title="Last page"
-                      >
-                        »»
-                      </button>
-                    </div>
-                  )}
-                </div>
-
-                {/* Detail Panel - Modal on Mobile, Placeholder on Desktop when none selected */}
-                {!selectedSuggestion && (
-                  <div className="detail-empty-state">
-                    <div className="detail-empty-icon">
-                      <IconInbox size={32} />
-                    </div>
-                    <h3>Select a suggestion</h3>
-                    <p>Choose any item from the list to inspect full details, review evidence, and update its status or priority.</p>
-                  </div>
-                )}
-                {selectedSuggestion && (
-                  <>
-                    <div className="detail-overlay" onClick={() => setSelectedSuggestion(null)} />
-                    <div className="detail-panel">
-                      <div className="detail-modal-header">
-                        <span className="modal-title">Suggestion Details</span>
-                        <button className="close-detail-btn" onClick={() => setSelectedSuggestion(null)}>
-                          <svg viewBox="0 0 24 24" width="24" height="24" fill="currentColor">
-                            <path d="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z" />
-                          </svg>
-                        </button>
-                      </div>
-
-                      <div className="detail-scroll-content">
-                        {/* Hero Card - Title, Priority & Status */}
-                        <div className="detail-hero-card">
-                          <div className="hero-top">
-                            <span className={`priority-badge priority-${selectedSuggestion.priority}`}>
-                              <span className="priority-dot" style={{ background: getPriorityInfo(selectedSuggestion.priority).color }} />
-                              {selectedSuggestion.priority?.toUpperCase()}
-                            </span>
-                            <span
-                              className="status-badge-hero"
-                              style={{
-                                background: getStatusInfo(selectedSuggestion.status).bg || getStatusInfo(selectedSuggestion.status).color,
-                                color: getStatusInfo(selectedSuggestion.status).text || '#ffffff',
-                                border: getStatusInfo(selectedSuggestion.status).border || 'none'
-                              }}
-                            >
-                              {getStatusInfo(selectedSuggestion.status).label}
-                            </span>
-                          </div>
-                          <h2 className="hero-title">{selectedSuggestion.title}</h2>
-                          <div className="hero-meta">
-                            <span className="meta-item">
-                              <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor">
-                                <path d="M17 3H7c-1.1 0-2 .9-2 2v16l7-3 7 3V5c0-1.1-.9-2-2-2z" />
-                              </svg>
-                              {selectedSuggestion.trackingCode}
-                            </span>
-                            <span className="meta-item">
-                              {getCategoryInfo(selectedSuggestion.category).icon} {getCategoryInfo(selectedSuggestion.category).label}
-                            </span>
-                            <span className="meta-item">
-                              <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor">
-                                <path d="M11.99 2C6.47 2 2 6.48 2 12s4.47 10 9.99 10C17.52 22 22 17.52 22 12S17.52 2 11.99 2zM12 20c-4.42 0-8-3.58-8-8s3.58-8 8-8 8 3.58 8 8-3.58 8-8 8zm.5-13H11v6l5.25 3.15.75-1.23-4.5-2.67z" />
-                              </svg>
-                              {formatDate(selectedSuggestion.createdAt)}
-                            </span>
-                          </div>
-                        </div>
-
-                        {/* Quick Actions Bar */}
-                        <div className="quick-actions-bar">
-                          {filters.view === 'trash' ? (
-                            <>
-                              {/* Trash View: Restore + Delete Permanently */}
-                              <button
-                                className="quick-action-btn restore-btn"
-                                onClick={() => restoreSuggestion(selectedSuggestion._id)}
-                              >
-                                <IconArrowBackUp size={18} />
-                                Restore to Inbox
-                              </button>
-                              {selectedSuggestion.imageUrl && (
-                                <button
-                                  className="quick-action-btn photo-btn"
-                                  onClick={() => setPhotoModalOpen(true)}
-                                >
-                                  <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor">
-                                    <path d="M21 19V5c0-1.1-.9-2-2-2H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2zM8.5 13.5l2.5 3.01L14.5 12l4.5 6H5l3.5-4.5z" />
-                                  </svg>
-                                  View Evidence
-                                </button>
-                              )}
-                              <button
-                                className="quick-action-btn danger-btn"
-                                onClick={() => {
-                                  setPendingDelete(selectedSuggestion);
-                                  setDeleteModalAction('permanent');
-                                  setDeleteModalOpen(true);
-                                }}
-                              >
-                                <IconTrashX size={18} />
-                                Delete Permanently
-                              </button>
-                            </>
-                          ) : (
-                            <>
-                              {/* Active / Archive View: Archive toggle + Move to Trash */}
-                              <button
-                                className={`quick-action-btn ${selectedSuggestion.isArchived ? 'archived' : ''}`}
-                                onClick={() => archiveSuggestion(selectedSuggestion._id)}
-                              >
-                                {selectedSuggestion.isArchived ? (
-                                  <IconArchiveOff size={18} />
-                                ) : (
-                                  <IconArchive size={18} />
-                                )}
-                                {selectedSuggestion.isArchived ? 'Unarchive' : 'Archive'}
-                              </button>
-                              {selectedSuggestion.imageUrl && (
-                                <button
-                                  className="quick-action-btn photo-btn"
-                                  onClick={() => setPhotoModalOpen(true)}
-                                >
-                                  <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor">
-                                    <path d="M21 19V5c0-1.1-.9-2-2-2H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2zM8.5 13.5l2.5 3.01L14.5 12l4.5 6H5l3.5-4.5z" />
-                                  </svg>
-                                  View Evidence
-                                </button>
-                              )}
-                              <button
-                                className="quick-action-btn delete-btn"
-                                onClick={() => {
-                                  setPendingDelete(selectedSuggestion);
-                                  setDeleteModalAction('trash');
-                                  setDeleteModalOpen(true);
-                                }}
-                              >
-                                <IconTrash size={18} />
-                                Move to Trash
-                              </button>
-                            </>
-                          )}
-                        </div>
-
-                        {/* Content Card */}
-                        <div className="detail-card content-card">
-                          <div className="card-header">
-                            <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor">
-                              <path d="M14 2H6c-1.1 0-1.99.9-1.99 2L4 20c0 1.1.89 2 1.99 2H18c1.1 0 2-.9 2-2V8l-6-6zm2 16H8v-2h8v2zm0-4H8v-2h8v2zm-3-5V3.5L18.5 9H13z" />
-                            </svg>
-                            <span>Suggestion Details</span>
-                          </div>
-                          <div className="card-body">
-                            <p className="content-text">{selectedSuggestion.content}</p>
-                          </div>
-                        </div>
-
-                        {/* Submitter Information Card */}
-                        <div className="detail-card submitter-card">
-                          <div className="card-header">
-                            {selectedSuggestion.isAnonymous ? (
-                              <>
-                                <IconShieldLock size={18} />
-                                <span>Student Identity Status</span>
-                              </>
-                            ) : (
-                              <>
-                                <IconUser size={18} />
-                                <span>Verified Submitter Information</span>
-                              </>
-                            )}
-                          </div>
-                          <div className="card-body">
-                            {selectedSuggestion.isAnonymous ? (
-                              <div className="anonymous-identity-box">
-                                <div className="identity-shield-icon">
-                                  <IconShieldLock size={28} />
-                                </div>
-                                <div className="identity-shield-text">
-                                  <h4>Anonymous Submission</h4>
-                                  <p>The student selected full anonymity. Personal information was withheld from this submission record to protect their privacy.</p>
-                                </div>
-                              </div>
-                            ) : (
-                              <div className="submitter-profile-layout">
-                                <div className="submitter-avatar-badge">
-                                  {(selectedSuggestion.submitter?.name || 'S').charAt(0).toUpperCase()}
-                                </div>
-                                <div className="submitter-details-grid">
-                                  {selectedSuggestion.submitter?.name && (
-                                    <div className="submitter-field">
-                                      <span className="field-title">Full Name</span>
-                                      <span className="field-content">{selectedSuggestion.submitter.name}</span>
-                                    </div>
-                                  )}
-                                  {selectedSuggestion.submitter?.email && (
-                                    <div className="submitter-field">
-                                      <span className="field-title">Email Address</span>
-                                      <a href={`mailto:${selectedSuggestion.submitter.email}`} className="field-content email-link">
-                                        <IconMail size={13} />
-                                        <span>{selectedSuggestion.submitter.email}</span>
-                                      </a>
-                                    </div>
-                                  )}
-                                  {selectedSuggestion.submitter?.studentId && (
-                                    <div className="submitter-field">
-                                      <span className="field-title">Student ID</span>
-                                      <span className="field-content code-text">{selectedSuggestion.submitter.studentId}</span>
-                                    </div>
-                                  )}
-                                  {selectedSuggestion.submitter?.course && (
-                                    <div className="submitter-field">
-                                      <span className="field-title">Program / Course</span>
-                                      <span className="field-content">{selectedSuggestion.submitter.course}</span>
-                                    </div>
-                                  )}
-                                  {selectedSuggestion.submitter?.yearLevel && (
-                                    <div className="submitter-field">
-                                      <span className="field-title">Year Level</span>
-                                      <span className="field-content">{selectedSuggestion.submitter.yearLevel}</span>
-                                    </div>
-                                  )}
-                                  {selectedSuggestion.submitter?.contactNumber && (
-                                    <div className="submitter-field">
-                                      <span className="field-title">Contact Number</span>
-                                      <span className="field-content">{selectedSuggestion.submitter.contactNumber}</span>
-                                    </div>
-                                  )}
-                                </div>
-                              </div>
-                            )}
-                          </div>
-                        </div>
-
-                        {/* Status & Priority Controls */}
-                        <div className="controls-grid">
-                          <div className="detail-card control-card">
-                            <div className="card-header">
-                              <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor">
-                                <path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-2 15l-5-5 1.41-1.41L10 14.17l7.59-7.59L19 8l-9 9z" />
-                              </svg>
-                              <span>Update Status</span>
-                            </div>
-                            <div className="card-body">
-                              <div className="status-pills">
-                                {STATUS_OPTIONS.map(opt => (
-                                  <button
-                                    key={opt.value}
-                                    className={`status-pill ${selectedSuggestion.status === opt.value ? 'active' : ''}`}
-                                    style={{ '--pill-color': opt.color }}
-                                    onClick={() => {
-                                      setPendingStatus(opt);
-                                      setStatusNote('');
-                                      setStatusModalOpen(true);
-                                    }}
-                                  >
-                                    <span className="pill-dot" style={{ background: opt.color }}></span>
-                                    {opt.label}
-                                  </button>
-                                ))}
-                              </div>
-                            </div>
-                          </div>
-
-                          <div className="detail-card control-card">
-                            <div className="card-header">
-                              <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor">
-                                <path d="M14.4 6L14 4H5v17h2v-7h5.6l.4 2h7V6z" />
-                              </svg>
-                              <span>Set Priority</span>
-                            </div>
-                            <div className="card-body">
-                              <div className="priority-pills">
-                                {PRIORITY_OPTIONS.map(opt => (
-                                  <button
-                                    key={opt.value}
-                                    className={`priority-pill ${selectedSuggestion.priority === opt.value ? 'active' : ''}`}
-                                    style={{ '--pill-color': opt.color }}
-                                    onClick={() => updatePriority(selectedSuggestion._id, opt.value)}
-                                  >
-                                    <span className="pill-dot" style={{ background: opt.color }}></span>
-                                    {opt.label}
-                                  </button>
-                                ))}
-                              </div>
-                            </div>
-                          </div>
-                        </div>
-
-                        {/* Status History Timeline */}
-                        {selectedSuggestion.statusHistory?.length > 0 && (
-                          <div className="detail-card history-card">
-                            <div className="card-header">
-                              <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor">
-                                <path d="M13 3a9 9 0 00-9 9H1l3.89 3.89.07.14L9 12H6c0-3.87 3.13-7 7-7s7 3.13 7 7-3.13 7-7 7c-1.93 0-3.68-.79-4.94-2.06l-1.42 1.42A8.954 8.954 0 0013 21a9 9 0 000-18zm-1 5v5l4.28 2.54.72-1.21-3.5-2.08V8H12z" />
-                              </svg>
-                              <span>Activity Timeline</span>
-                            </div>
-                            <div className="card-body">
-                              <div className="timeline">
-                                {selectedSuggestion.statusHistory.map((entry, idx) => {
-                                  const statusInfo = getStatusInfo(entry.status);
-                                  return (
-                                    <div key={idx} className="timeline-item">
-                                      <div className="timeline-marker" style={{ background: statusInfo.color }}></div>
-                                      <div className="timeline-content">
-                                        <div className="timeline-header">
-                                          <span className="timeline-status" style={{ color: statusInfo.color }}>
-                                            {statusInfo.label}
-                                          </span>
-                                          <span className="timeline-date">{formatDate(entry.changedAt)}</span>
-                                        </div>
-                                        {entry.notes && (
-                                          <p className="timeline-notes">{entry.notes}</p>
-                                        )}
-                                      </div>
-                                    </div>
-                                  );
-                                })}
-                              </div>
-                            </div>
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                  </>
-                )}
-              </div>
-            </div>
+            <AdminSuggestions
+              suggestions={suggestions}
+              isLoading={isLoading}
+              suggestionsError={suggestionsError}
+              stats={stats}
+              pagination={pagination}
+              unreadCount={unreadCount}
+              filters={filters}
+              selectedSuggestion={selectedSuggestion}
+              bulkSelectMode={bulkSelectMode}
+              selectedIds={selectedIds}
+              STATUS_OPTIONS={STATUS_OPTIONS}
+              PRIORITY_OPTIONS={PRIORITY_OPTIONS}
+              CATEGORY_OPTIONS={CATEGORY_OPTIONS}
+              DATE_PRESETS={DATE_PRESETS}
+              SORT_OPTIONS={SORT_OPTIONS}
+              IDENTITY_OPTIONS={IDENTITY_OPTIONS}
+              REJECTION_PRESETS={REJECTION_PRESETS}
+              renderCategoryIcon={renderCategoryIcon}
+              renderIdentityIcon={renderIdentityIcon}
+              renderSortIcon={renderSortIcon}
+              getCategoryInfo={getCategoryInfo}
+              getStatusInfo={getStatusInfo}
+              getPriorityInfo={getPriorityInfo}
+              formatDate={formatDate}
+              formatRelativeTime={formatRelativeTime}
+              isUnread={isUnread}
+              updateFilters={updateFilters}
+              setPagination={setPagination}
+              fetchSuggestions={fetchSuggestions}
+              setSelectedSuggestion={setSelectedSuggestion}
+              markAsRead={markAsRead}
+              toggleBulkSelectMode={toggleBulkSelectMode}
+              toggleSelectItem={toggleSelectItem}
+              toggleSelectAll={toggleSelectAll}
+              clearSelection={clearSelection}
+              setBulkSelectMode={setBulkSelectMode}
+              setBulkActionType={setBulkActionType}
+              setBulkDeleteModalOpen={setBulkDeleteModalOpen}
+              setEmptyTrashModalOpen={setEmptyTrashModalOpen}
+              setTempDateFrom={setTempDateFrom}
+              setTempDateTo={setTempDateTo}
+              setDateRangeModalOpen={setDateRangeModalOpen}
+              archiveSuggestion={archiveSuggestion}
+              restoreSuggestion={restoreSuggestion}
+              updateStatus={updateStatus}
+              updatePriority={updatePriority}
+              adminInfo={adminInfo}
+              addInternalNote={addInternalNote}
+              deleteInternalNote={deleteInternalNote}
+              setPendingDelete={setPendingDelete}
+              setDeleteModalAction={setDeleteModalAction}
+              setDeleteModalOpen={setDeleteModalOpen}
+              setPhotoModalOpen={setPhotoModalOpen}
+              showNotification={showNotification}
+            />
           )}
 
           {/* Activity Logs & Audit Trail Tab */}
           {activeTab === 'activity' && (
-            <div className="activity-content">
-              <div className="content-header">
-                <div className="header-title-group">
-                  <h2>Activity Logs & History</h2>
-                  {(activityStats?.totalLogs || activityStats?.total) > 0 && (
-                    <span className="header-counter-pill">{(activityStats.totalLogs || activityStats.total).toLocaleString()} total activities</span>
-                  )}
-                </div>
-                <div className="header-actions">
-                  {/* View Mode Switcher */}
-                  <div className="activity-view-switcher">
-                    <button
-                      type="button"
-                      className={`view-mode-btn ${activityViewMode === 'timeline' ? 'active' : ''}`}
-                      onClick={() => setActivityViewMode('timeline')}
-                      title="Timeline View"
-                    >
-                      <IconTimeline size={16} />
-                      <span>Timeline</span>
-                    </button>
-                    <button
-                      type="button"
-                      className={`view-mode-btn ${activityViewMode === 'table' ? 'active' : ''}`}
-                      onClick={() => setActivityViewMode('table')}
-                      title="Table View"
-                    >
-                      <IconTable size={16} />
-                      <span>Table</span>
-                    </button>
-                  </div>
-
-                  {/* Export CSV Button */}
-                  <button
-                    type="button"
-                    className="export-logs-btn"
-                    onClick={exportActivityLogsCSV}
-                    title="Export activity logs to CSV"
-                  >
-                    <IconDownload size={16} />
-                    <span>Export CSV</span>
-                  </button>
-
-                  {/* Developer Cleanup Modal */}
-                  {adminInfo?.role === 'developer' && (
-                    <button
-                      className="cleanup-btn"
-                      onClick={async () => {
-                        setCleanupModalOpen(true);
-                        setDeprecatedLogsCount(null);
-                        try {
-                          const res = await adminFetch(`${API_URL}/api/admin/activity-logs/deprecated-count`);
-                          const data = await res.json();
-                          if (data.success) {
-                            setDeprecatedLogsCount(data.count);
-                          }
-                        } catch (error) {
-                          console.error('Error fetching deprecated count:', error);
-                        }
-                      }}
-                    >
-                      <IconTrash size={15} />
-                      <span>Cleanup Logs</span>
-                    </button>
-                  )}
-
-                  {/* Refresh Button */}
-                  <button
-                    className={`refresh-btn ${activityRefreshing ? 'refreshing' : ''}`}
-                    disabled={activityRefreshing}
-                    onClick={async () => {
-                      setActivityRefreshing(true);
-                      await Promise.all([fetchActivityLogs(), fetchActivityStats()]);
-                      setActivityRefreshing(false);
-                      showNotification('Activity feed refreshed');
-                    }}
-                  >
-                    <IconRefresh size={16} className="refresh-icon" />
-                    <span>{activityRefreshing ? 'Refreshing...' : 'Refresh'}</span>
-                  </button>
-                </div>
-              </div>
-
-              {/* Activity Stats Row */}
-              {activityStats && (
-                <div className="activity-stats-row">
-                  <div className="activity-stat-card compact total">
-                    <div className="stat-icon total">
-                      <IconActivity size={20} />
-                    </div>
-                    <div className="stat-info">
-                      <span className="stat-value">{(activityStats.totalLogs ?? activityStats.total ?? 0).toLocaleString()}</span>
-                      <span className="stat-label">Total Logs</span>
-                    </div>
-                  </div>
-                  <div className="activity-stat-card compact today">
-                    <div className="stat-icon today">
-                      <IconSun size={20} />
-                    </div>
-                    <div className="stat-info">
-                      <span className="stat-value">{(activityStats.todayCount ?? 0).toLocaleString()}</span>
-                      <span className="stat-label">Today</span>
-                    </div>
-                  </div>
-                  <div className="activity-stat-card compact week">
-                    <div className="stat-icon week">
-                      <IconCalendar size={20} />
-                    </div>
-                    <div className="stat-info">
-                      <span className="stat-value">{(activityStats.weekCount ?? 0).toLocaleString()}</span>
-                      <span className="stat-label">This Week</span>
-                    </div>
-                  </div>
-                </div>
-              )}
-
-              {/* Quick Filter Category Chips */}
-              <div className="activity-quick-chips">
-                {[
-                  { id: 'all', label: 'All Activities', icon: <IconActivity size={14} />, actions: 'all' },
-                  { id: 'status', label: 'Status & Priority', icon: <IconArrowsExchange size={14} />, actions: 'update_status' },
-                  { id: 'triage', label: 'Trash & Deletions', icon: <IconTrash size={14} />, actions: 'delete_suggestion' },
-                  { id: 'auth', label: 'Officer Sign-ins', icon: <IconLogin size={14} />, actions: 'login' },
-                  { id: 'bulk', label: 'Bulk Actions', icon: <IconChecklist size={14} />, actions: 'bulk_delete' }
-                ].map(chip => (
-                  <button
-                    key={chip.id}
-                    type="button"
-                    className={`quick-chip ${activityCategoryFilter === chip.id ? 'active' : ''}`}
-                    onClick={() => {
-                      setActivityCategoryFilter(chip.id);
-                      updateActivityFilters(prev => ({ ...prev, action: chip.actions }));
-                    }}
-                  >
-                    {chip.icon}
-                    <span>{chip.label}</span>
-                  </button>
-                ))}
-              </div>
-
-              {/* Admin Activity Breakdown */}
-              {activityStats && activityStats.byAdmin && activityStats.byAdmin.length > 0 && (
-                <div className="admin-breakdown">
-                  <h3 className="breakdown-title">
-                    <IconUser size={16} />
-                    <span>Activity Share by Officer</span>
-                  </h3>
-                  <div className="breakdown-cards">
-                    {activityStats.byAdmin.map(admin => {
-                      const adminColor = getAdminColor(admin._id);
-                      const isSelected = activityFilters.adminRole === admin._id;
-                      return (
-                        <div
-                          key={admin._id}
-                          className={`breakdown-card ${isSelected ? 'active' : ''}`}
-                          onClick={() => updateActivityFilters(prev => ({
-                            ...prev,
-                            adminRole: prev.adminRole === admin._id ? 'all' : admin._id
-                          }))}
-                          style={{ '--admin-color': adminColor }}
-                        >
-                          <div className="breakdown-avatar" style={{ background: adminColor }}>
-                            {admin.label ? admin.label.charAt(0) : admin._id.charAt(0).toUpperCase()}
-                          </div>
-                          <div className="breakdown-info">
-                            <span className="breakdown-name">{admin.label || admin._id}</span>
-                            <span className="breakdown-count">{admin.count} actions</span>
-                          </div>
-                          <div className="breakdown-bar">
-                            <div
-                              className="breakdown-fill"
-                              style={{
-                                width: `${Math.max(6, (admin.count / (activityStats.totalLogs || 1)) * 100)}%`,
-                                background: adminColor
-                              }}
-                            />
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
-
-              {/* Activity Filters Toolbar */}
-              <div className="activity-filters">
-                {/* Search Input */}
-                <div className={`search-input-wrapper ${activitySearchExpanded || activityFilters.search ? 'expanded' : ''}`}>
-                  <button
-                    className="search-toggle"
-                    onClick={() => setActivitySearchExpanded(!activitySearchExpanded)}
-                    title="Search activity logs"
-                  >
-                    <IconSearch size={18} />
-                  </button>
-                  <input
-                    type="text"
-                    placeholder="Search tracking code (#TRK-XXXX) or report title..."
-                    value={activityFilters.search}
-                    onChange={(e) => updateActivityFilters(prev => ({ ...prev, search: e.target.value }))}
-                  />
-                  {activityFilters.search && (
-                    <button
-                      className="search-clear"
-                      onClick={() => {
-                        updateActivityFilters(prev => ({ ...prev, search: '' }));
-                      }}
-                      title="Clear search"
-                    >
-                      <IconX size={14} />
-                    </button>
-                  )}
-                </div>
-
-                <div className="filter-group">
-                  <select
-                    value={activityFilters.adminRole}
-                    onChange={(e) => updateActivityFilters(prev => ({ ...prev, adminRole: e.target.value }))}
-                    className="activity-filter-select"
-                  >
-                    <option value="all">All Officers</option>
-                    <option value="executive">Executive</option>
-                    <option value="press_secretary">Press Secretary</option>
-                    <option value="network_secretary">Secretary on Networks</option>
-                    <option value="developer">Developer</option>
-                  </select>
-
-                  <select
-                    value={activityFilters.action}
-                    onChange={(e) => {
-                      updateActivityFilters(prev => ({ ...prev, action: e.target.value }));
-                      setActivityCategoryFilter('all');
-                    }}
-                    className="activity-filter-select"
-                  >
-                    <option value="all">All Actions</option>
-                    <option value="login">Officer Sign-ins</option>
-                    <option value="logout">Officer Sign-outs</option>
-                    <option value="view_suggestion">Viewed Suggestions</option>
-                    <option value="update_status">Status Updates</option>
-                    <option value="update_priority">Priority Updates</option>
-                    <option value="archive_suggestion">Archived Suggestions</option>
-                    <option value="unarchive_suggestion">Unarchived Suggestions</option>
-                    <option value="delete_suggestion">Moved to Trash</option>
-                    <option value="restore_suggestion">Restored from Trash</option>
-                    <option value="permanent_delete">Permanently Deleted</option>
-                    <option value="bulk_delete">Bulk Actions</option>
-                    <option value="mark_read">Marked as Read</option>
-                  </select>
-
-                  {/* Date Preset Dropdown */}
-                  <div className={`custom-select date-select ${activityDateDropdownOpen ? 'open' : ''} ${activityFilters.datePreset === 'custom' ? 'has-custom-range' : ''}`}>
-                    <div
-                      className="select-trigger"
-                      onClick={() => setActivityDateDropdownOpen(!activityDateDropdownOpen)}
-                    >
-                      <span className="select-icon">
-                        <IconCalendar size={16} />
-                      </span>
-                      <span className="select-value">
-                        {activityFilters.datePreset === 'custom' && activityFilters.dateFrom && activityFilters.dateTo
-                          ? `${new Date(activityFilters.dateFrom).toLocaleDateString()} - ${new Date(activityFilters.dateTo).toLocaleDateString()}`
-                          : DATE_PRESETS.find(d => d.value === activityFilters.datePreset)?.label || 'All Time'}
-                      </span>
-                      <span className="select-arrow">
-                        <IconChevronDown size={16} />
-                      </span>
-                    </div>
-                    {activityDateDropdownOpen && (
-                      <>
-                        <div className="dropdown-backdrop" onClick={() => setActivityDateDropdownOpen(false)} />
-                        <div className="select-options date-options">
-                          {DATE_PRESETS.map(preset => (
-                            <div
-                              key={preset.value}
-                              className={`date-option ${activityFilters.datePreset === preset.value ? 'selected' : ''} ${preset.value === 'custom' ? 'custom-option' : ''}`}
-                              onClick={() => {
-                                if (preset.value === 'custom') {
-                                  setActivityTempDateFrom(activityFilters.dateFrom);
-                                  setActivityTempDateTo(activityFilters.dateTo);
-                                  setActivityDateModalOpen(true);
-                                } else {
-                                  updateActivityFilters(prev => ({ ...prev, datePreset: preset.value, dateFrom: '', dateTo: '' }));
-                                }
-                                setActivityDateDropdownOpen(false);
-                              }}
-                            >
-                              <div className="date-option-content">
-                                <span className="date-option-label">{preset.label}</span>
-                                <span className="date-option-desc">{preset.desc}</span>
-                              </div>
-                              {activityFilters.datePreset === preset.value && (
-                                <div className="date-option-check">
-                                  <IconCheck size={14} />
-                                </div>
-                              )}
-                            </div>
-                          ))}
-                        </div>
-                      </>
-                    )}
-                  </div>
-                </div>
-              </div>
-
-              {/* Activity Date Range Modal */}
-              {activityDateModalOpen && (
-                <div className="date-modal-overlay" onClick={() => setActivityDateModalOpen(false)}>
-                  <div className="date-range-modal" onClick={(e) => e.stopPropagation()}>
-                    <div className="date-modal-header">
-                      <h3>
-                        <IconCalendar size={22} />
-                        Select Date Range
-                      </h3>
-                      <button className="close-modal-btn" onClick={() => setActivityDateModalOpen(false)}>
-                        <IconX size={20} />
-                      </button>
-                    </div>
-
-                    <div className="date-modal-body">
-                      <div className="date-range-visual">
-                        <div className={`date-picker-card ${activityTempDateFrom ? 'has-date' : ''}`}>
-                          <div className="date-card-header">
-                            <span className="date-label">FROM</span>
-                          </div>
-                          <input
-                            type="date"
-                            value={activityTempDateFrom}
-                            onChange={(e) => setActivityTempDateFrom(e.target.value)}
-                            max={activityTempDateTo || undefined}
-                          />
-                          <div className="date-preview">
-                            {activityTempDateFrom ? (
-                              <>
-                                <span className="day">{new Date(activityTempDateFrom + 'T00:00:00').getDate()}</span>
-                                <span className="month-year">
-                                  {new Date(activityTempDateFrom + 'T00:00:00').toLocaleDateString('en-US', { month: 'short', year: 'numeric' })}
-                                </span>
-                              </>
-                            ) : (
-                              <span className="placeholder">Select start</span>
-                            )}
-                          </div>
-                        </div>
-
-                        <div className="date-connection">
-                          <div className="connection-line">
-                            <div className={`line-fill ${activityTempDateFrom && activityTempDateTo ? 'active' : ''}`} />
-                          </div>
-                          <div className={`connection-icon ${activityTempDateFrom && activityTempDateTo ? 'active' : ''}`}>
-                            <IconChevronRight size={20} />
-                          </div>
-                          {activityTempDateFrom && activityTempDateTo && (
-                            <div className="days-between">
-                              {Math.ceil((new Date(activityTempDateTo) - new Date(activityTempDateFrom)) / (1000 * 60 * 60 * 24))} days
-                            </div>
-                          )}
-                        </div>
-
-                        <div className={`date-picker-card ${activityTempDateTo ? 'has-date' : ''}`}>
-                          <div className="date-card-header">
-                            <span className="date-label">TO</span>
-                          </div>
-                          <input
-                            type="date"
-                            value={activityTempDateTo}
-                            onChange={(e) => setActivityTempDateTo(e.target.value)}
-                            min={activityTempDateFrom || undefined}
-                          />
-                          <div className="date-preview">
-                            {activityTempDateTo ? (
-                              <>
-                                <span className="day">{new Date(activityTempDateTo + 'T00:00:00').getDate()}</span>
-                                <span className="month-year">
-                                  {new Date(activityTempDateTo + 'T00:00:00').toLocaleDateString('en-US', { month: 'short', year: 'numeric' })}
-                                </span>
-                              </>
-                            ) : (
-                              <span className="placeholder">Select end</span>
-                            )}
-                          </div>
-                        </div>
-                      </div>
-
-                      <div className="quick-presets">
-                        <span className="presets-label">Quick select:</span>
-                        <div className="preset-buttons">
-                          {[
-                            { label: 'Last 7 days', days: 7 },
-                            { label: 'Last 30 days', days: 30 },
-                            { label: 'Last 90 days', days: 90 },
-                            { label: 'This year', days: 'year' }
-                          ].map(preset => (
-                            <button
-                              key={preset.label}
-                              className="preset-btn"
-                              onClick={() => {
-                                const to = new Date();
-                                const from = new Date();
-                                if (preset.days === 'year') {
-                                  from.setMonth(0, 1);
-                                } else {
-                                  from.setDate(from.getDate() - preset.days);
-                                }
-                                setActivityTempDateFrom(from.toISOString().split('T')[0]);
-                                setActivityTempDateTo(to.toISOString().split('T')[0]);
-                              }}
-                            >
-                              {preset.label}
-                            </button>
-                          ))}
-                        </div>
-                      </div>
-                    </div>
-
-                    <div className="date-modal-footer">
-                      <button
-                        className="clear-btn"
-                        onClick={() => {
-                          setActivityTempDateFrom('');
-                          setActivityTempDateTo('');
-                        }}
-                      >
-                        Clear
-                      </button>
-                      <button
-                        className="apply-btn"
-                        disabled={!activityTempDateFrom && !activityTempDateTo}
-                        onClick={() => {
-                          updateActivityFilters(prev => ({
-                            ...prev,
-                            datePreset: 'custom',
-                            dateFrom: activityTempDateFrom,
-                            dateTo: activityTempDateTo
-                          }));
-                          setActivityDateModalOpen(false);
-                        }}
-                      >
-                        Apply Range
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              )}
-
-              {/* Feed Content: Timeline Mode vs Table Mode */}
-              {activityLoading && activityLogs.length === 0 ? (
-                renderActivityLogsSkeleton()
-              ) : activityLogs.length === 0 ? (
-                <div className="empty-logs">
-                  <IconHistory size={48} />
-                  <h3>No activity logs found</h3>
-                  <p>Try adjusting your search criteria, role filters, or date range.</p>
-                </div>
-              ) : activityViewMode === 'timeline' ? (
-                /* ================= TIMELINE MODE ================= */
-                <div className="activity-timeline">
-                  <div className="timeline-container">
-                    {activityLogs.map((log, index) => {
-                      const adminColor = getAdminColor(log.adminRole);
-                      const badge = getActionBadge(log.action);
-                      const relativeTime = formatRelativeTime(log.createdAt);
-                      const exactDate = formatDate(log.createdAt);
-                      const avatarUrl = getLogAdminAvatar(log);
-                      const adminName = getLogAdminName(log);
-                      const roleLabel = log.adminLabel || log.adminRole?.replace('_', ' ');
-
-                      return (
-                        <div
-                          key={log._id || log.id || `act-log-${index}`}
-                          className="timeline-item"
-                          style={{ '--delay': `${index * 0.04}s` }}
-                          onClick={() => setInspectingLog(log)}
-                        >
-                          <div className="timeline-line">
-                            <div className="timeline-dot" style={{ background: adminColor }}>
-                              <div className="dot-pulse" style={{ background: adminColor }} />
-                            </div>
-                          </div>
-                          <div className="timeline-content">
-                            <div className="timeline-card">
-                              <div className="timeline-header">
-                                <div className="timeline-avatar" style={{ background: adminColor }}>
-                                  {avatarUrl ? (
-                                    <img
-                                      src={avatarUrl}
-                                      alt={adminName}
-                                      className="timeline-avatar-img"
-                                      referrerPolicy="no-referrer"
-                                      onError={(e) => { e.currentTarget.style.display = 'none'; }}
-                                    />
-                                  ) : (
-                                    <span>{(adminName || 'A').charAt(0).toUpperCase()}</span>
-                                  )}
-                                </div>
-                                <div className="timeline-meta">
-                                  <div className="timeline-actor-row">
-                                    <span className="timeline-admin" style={{ color: darkMode ? '#f8fafc' : '#1e293b' }}>
-                                      {adminName}
-                                    </span>
-                                    <span className="timeline-role-pill" style={{ borderColor: adminColor, color: adminColor }}>
-                                      {roleLabel}
-                                    </span>
-                                  </div>
-                                  <div className="timeline-badge-row">
-                                    <span
-                                      className="action-semantic-badge"
-                                      style={{ color: badge.color, background: badge.bg, borderColor: badge.border }}
-                                    >
-                                      {badge.icon}
-                                      <span>{badge.label}</span>
-                                    </span>
-                                  </div>
-                                </div>
-                                <div className="timeline-time-block" title={exactDate}>
-                                  <IconClock size={13} />
-                                  <span className="timeline-relative-time">{relativeTime}</span>
-                                  <span className="timeline-exact-time">{exactDate}</span>
-                                </div>
-                              </div>
-
-                              {(log.suggestionTrackingCode || (log.details && Object.keys(log.details).length > 0)) && (
-                                <div className="timeline-body">
-                                  {log.suggestionTrackingCode && (
-                                    <div className="timeline-target">
-                                      <span className="tracking-code-pill">#{log.suggestionTrackingCode}</span>
-                                      {log.suggestionTitle && (
-                                        <span className="suggestion-title">{log.suggestionTitle}</span>
-                                      )}
-                                    </div>
-                                  )}
-                                  {log.details && Object.keys(log.details).length > 0 && (
-                                    <div className="timeline-details">
-                                      {log.details.oldStatus && log.details.newStatus && (
-                                        <span className="detail-diff status">
-                                          <span className="diff-from">{log.details.oldStatus}</span>
-                                          <IconChevronRight size={13} className="diff-arrow" />
-                                          <span className="diff-to">{log.details.newStatus}</span>
-                                        </span>
-                                      )}
-                                      {log.details.oldPriority && log.details.newPriority && (
-                                        <span className="detail-diff priority">
-                                          <IconFlame size={13} />
-                                          <span className="diff-from">{log.details.oldPriority}</span>
-                                          <IconChevronRight size={13} className="diff-arrow" />
-                                          <span className="diff-to">{log.details.newPriority}</span>
-                                        </span>
-                                      )}
-                                      {log.details.count && (
-                                        <span className="detail-diff bulk">
-                                          <IconChecklist size={13} />
-                                          <span>{log.details.count} submissions affected</span>
-                                        </span>
-                                      )}
-                                    </div>
-                                  )}
-                                </div>
-                              )}
-
-                              <div className="timeline-card-footer">
-                                <span className="inspect-hint">Click to view details</span>
-                                {log.suggestionTrackingCode && (
-                                  <button
-                                    type="button"
-                                    className="quick-open-btn"
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      handleOpenReportFromLog(log);
-                                    }}
-                                  >
-                                    <IconExternalLink size={13} />
-                                    <span>View Suggestion</span>
-                                  </button>
-                                )}
-                              </div>
-                            </div>
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
-              ) : (
-                /* ================= COMPACT AUDIT TABLE MODE ================= */
-                <div className="activity-table-wrapper">
-                  <table className="activity-audit-table">
-                    <thead>
-                      <tr>
-                        <th>Timestamp</th>
-                        <th>Officer</th>
-                        <th>Action</th>
-                        <th>Related Suggestion</th>
-                        <th>Details</th>
-                        <th style={{ textAlign: 'right' }}>Actions</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {activityLogs.map((log, index) => {
-                        const adminColor = getAdminColor(log.adminRole);
-                        const badge = getActionBadge(log.action);
-                        const relativeTime = formatRelativeTime(log.createdAt);
-                        const exactDate = formatDate(log.createdAt);
-                        const avatarUrl = getLogAdminAvatar(log);
-                        const adminName = getLogAdminName(log);
-                        const roleLabel = log.adminLabel || log.adminRole?.replace('_', ' ');
-
-                        return (
-                          <tr
-                            key={log._id || log.id || `table-log-${index}`}
-                            onClick={() => setInspectingLog(log)}
-                            className="audit-table-row"
-                          >
-                            <td className="table-col-time" title={exactDate}>
-                              <div className="time-primary">{relativeTime}</div>
-                              <div className="time-secondary">{exactDate}</div>
-                            </td>
-                            <td className="table-col-actor">
-                              <div className="table-actor-wrap">
-                                <div className="table-actor-avatar" style={{ background: adminColor }}>
-                                  {avatarUrl ? (
-                                    <img
-                                      src={avatarUrl}
-                                      alt={adminName}
-                                      className="timeline-avatar-img"
-                                      referrerPolicy="no-referrer"
-                                      onError={(e) => { e.currentTarget.style.display = 'none'; }}
-                                    />
-                                  ) : (
-                                    <span>{(adminName || 'A').charAt(0).toUpperCase()}</span>
-                                  )}
-                                </div>
-                                <div className="table-actor-info">
-                                  <span className="table-actor-name">{adminName}</span>
-                                  <span className="table-actor-role">{roleLabel}</span>
-                                </div>
-                              </div>
-                            </td>
-                            <td className="table-col-action">
-                              <span
-                                className="action-semantic-badge"
-                                style={{ color: badge.color, background: badge.bg, borderColor: badge.border }}
-                              >
-                                {badge.icon}
-                                <span>{badge.label}</span>
-                              </span>
-                            </td>
-                            <td className="table-col-target">
-                              {log.suggestionTrackingCode ? (
-                                <div className="table-target-info">
-                                  <span className="tracking-code-pill">#{log.suggestionTrackingCode}</span>
-                                  <span className="table-target-title" title={log.suggestionTitle}>
-                                    {log.suggestionTitle || 'Suggestion Report'}
-                                  </span>
-                                </div>
-                              ) : (
-                                <span className="table-target-none">—</span>
-                              )}
-                            </td>
-                            <td className="table-col-details">
-                              {log.details && (log.details.oldStatus || log.details.oldPriority || log.details.count) ? (
-                                <div className="table-diff-wrap">
-                                  {log.details.oldStatus && log.details.newStatus && (
-                                    <span className="detail-diff status">
-                                      <span>{log.details.oldStatus}</span>
-                                      <IconChevronRight size={11} />
-                                      <span className="diff-to">{log.details.newStatus}</span>
-                                    </span>
-                                  )}
-                                  {log.details.oldPriority && log.details.newPriority && (
-                                    <span className="detail-diff priority">
-                                      <span>{log.details.oldPriority}</span>
-                                      <IconChevronRight size={11} />
-                                      <span className="diff-to">{log.details.newPriority}</span>
-                                    </span>
-                                  )}
-                                  {log.details.count && (
-                                    <span className="detail-diff bulk">
-                                      <span>{log.details.count} items</span>
-                                    </span>
-                                  )}
-                                </div>
-                              ) : (
-                                <span className="table-diff-none">—</span>
-                              )}
-                            </td>
-                            <td className="table-col-actions" style={{ textAlign: 'right' }}>
-                              <button
-                                type="button"
-                                className="table-inspect-btn"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  setInspectingLog(log);
-                                }}
-                              >
-                                <IconInfoCircle size={15} />
-                                <span>View Details</span>
-                              </button>
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-
-              {/* Activity Pagination */}
-              {activityPagination.pages > 1 && (
-                <div className="activity-pagination-footer">
-                  <span className="page-summary">
-                    Showing page {activityPagination.page} of {activityPagination.pages} ({activityPagination.total} logs)
-                  </span>
-                  <div className="pagination-controls">
-                    <button
-                      type="button"
-                      className="pagination-btn"
-                      disabled={activityPagination.page === 1}
-                      onClick={() => setActivityPagination(prev => ({ ...prev, page: prev.page - 1 }))}
-                    >
-                      <IconChevronLeft size={16} />
-                      <span>Previous</span>
-                    </button>
-                    <div className="page-number-pill">{activityPagination.page} / {activityPagination.pages}</div>
-                    <button
-                      type="button"
-                      className="pagination-btn"
-                      disabled={activityPagination.page === activityPagination.pages}
-                      onClick={() => setActivityPagination(prev => ({ ...prev, page: prev.page + 1 }))}
-                    >
-                      <span>Next</span>
-                      <IconChevronRight size={16} />
-                    </button>
-                  </div>
-                </div>
-              )}
-            </div>
+            <AdminActivityLogs
+              activityLogs={activityLogs}
+              activityStats={activityStats}
+              activityLoading={activityLoading}
+              activityRefreshing={activityRefreshing}
+              activityFilters={activityFilters}
+              updateActivityFilters={updateActivityFilters}
+              activityPagination={activityPagination}
+              setActivityPagination={setActivityPagination}
+              activityViewMode={activityViewMode}
+              setActivityViewMode={setActivityViewMode}
+              datePresets={DATE_PRESETS}
+              adminInfo={adminInfo}
+              onRefresh={async () => {
+                setActivityRefreshing(true);
+                await Promise.all([fetchActivityLogs(), fetchActivityStats()]);
+                setActivityRefreshing(false);
+                showNotification('Activity feed refreshed');
+              }}
+              onExportCSV={exportActivityLogsCSV}
+              onOpenCleanup={async () => {
+                setCleanupModalOpen(true);
+                setDeprecatedLogsCount(null);
+                try {
+                  const res = await adminFetch(`${API_URL}/api/admin/activity-logs/deprecated-count`);
+                  const data = await res.json();
+                  if (data.success) {
+                    setDeprecatedLogsCount(data.count);
+                  }
+                } catch (error) {
+                  console.error('Error fetching deprecated count:', error);
+                }
+              }}
+              onInspectLog={setInspectingLog}
+              onOpenReportFromLog={handleOpenReportFromLog}
+              getAdminColor={getAdminColor}
+              getLogAdminAvatar={getLogAdminAvatar}
+              getLogAdminName={getLogAdminName}
+              formatDate={formatDate}
+              formatRelativeTime={formatRelativeTime}
+              formatAction={formatAction}
+            />
           )}
 
           {/* Settings & Two-Factor Security Tab */}
@@ -4765,7 +3199,7 @@ function AdminPanel() {
               <div className="photo-modal-body">
                 <img
                   src={
-                    selectedSuggestion.imageUrl.startsWith('http')
+                    /^(https?:|data:|blob:)/i.test(selectedSuggestion.imageUrl)
                       ? selectedSuggestion.imageUrl
                       : `${API_URL}${selectedSuggestion.imageUrl}`
                   }
@@ -4775,7 +3209,7 @@ function AdminPanel() {
               <div className="photo-modal-footer">
                 <a
                   href={
-                    selectedSuggestion.imageUrl.startsWith('http')
+                    /^(https?:|data:|blob:)/i.test(selectedSuggestion.imageUrl)
                       ? selectedSuggestion.imageUrl
                       : `${API_URL}${selectedSuggestion.imageUrl}`
                   }

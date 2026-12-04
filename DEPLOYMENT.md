@@ -35,8 +35,10 @@ git push origin main
    ```
    NODE_ENV = production
    PORT = 10000
-   MONGODB_URI = mongodb+srv://marcomontellano147_db_user:ssg20252026@ssg.kzd7kux.mongodb.net/voiceit-shapeit?retryWrites=true&w=majority
-   ADMIN_PASSWORD = ssg2526admin
+   MONGODB_URI = mongodb+srv://<db_username>:<db_password>@<cluster>.mongodb.net/voiceit-shapeit?retryWrites=true&w=majority
+   SESSION_SECRET = <generate-a-64-char-random-hex-secret>
+   JWT_SECRET = <generate-a-64-char-random-hex-secret>
+   GOOGLE_CLIENT_ID = <your-google-oauth-client-id>
    CLIENT_URL = (add after deploying frontend)
    ```
 

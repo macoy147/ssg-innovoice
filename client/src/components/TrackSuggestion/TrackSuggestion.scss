@@ -639,10 +639,11 @@
 
     .history-dot {
       position: absolute;
-      left: -21px;
-      top: 2px;
-      width: 10px;
-      height: 10px;
+      left: -23px;
+      top: 3px;
+      width: 12px;
+      height: 12px;
+      box-sizing: border-box;
       border-radius: 50%;
       background: #4B5563;
       border: 2px solid #111827;
@@ -768,5 +769,395 @@
       align-items: flex-start;
       gap: 0.4rem;
     }
+  }
+}
+
+
+// ============================================
+// STANDALONE DIRECT TRACKING PAGE (/track/:code)
+// ============================================
+.track-page-shell {
+  min-height: 100vh;
+  background: radial-gradient(circle at top center, rgba(159, 18, 57, 0.16), transparent 55%), #0b1120;
+  display: flex;
+  flex-direction: column;
+  color: #f8fafc;
+}
+
+.track-page-topbar {
+  position: sticky;
+  top: 0;
+  z-index: 40;
+  background: rgba(11, 17, 32, 0.82);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  padding: 0.7rem 1.25rem;
+
+  .topbar-inner {
+    max-width: 780px;
+    width: 100%;
+    margin: 0 auto;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+  }
+
+  .topbar-brand-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.65rem;
+    background: transparent;
+    border: none;
+    padding: 0;
+    cursor: pointer;
+    text-align: left;
+  }
+
+  .topbar-logos {
+    display: flex;
+    align-items: center;
+
+    img {
+      width: 32px;
+      height: 32px;
+      border-radius: 50%;
+      object-fit: cover;
+      border: 1.5px solid rgba(255, 255, 255, 0.25);
+      background: #ffffff;
+
+      &.ssg {
+        margin-left: -8px;
+      }
+    }
+  }
+
+  .topbar-brand-text {
+    display: flex;
+    flex-direction: column;
+
+    .brand-name {
+      font-size: 0.98rem;
+      font-weight: 800;
+      color: #f8fafc;
+      letter-spacing: -0.02em;
+      line-height: 1.15;
+    }
+
+    .brand-sub {
+      font-size: 0.72rem;
+      color: #94a3b8;
+    }
+  }
+
+  .topbar-actions {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+  }
+
+  .topbar-ghost-btn,
+  .topbar-primary-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.38rem;
+    height: 34px;
+    min-height: 34px !important;
+    padding: 0 0.85rem;
+    border-radius: 8px;
+    font-size: 0.8rem;
+    font-weight: 600;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: all 0.16s ease;
+  }
+
+  .topbar-ghost-btn {
+    background: rgba(255, 255, 255, 0.06);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    color: #e2e8f0;
+
+    &:hover {
+      background: rgba(255, 255, 255, 0.12);
+      color: #ffffff;
+    }
+  }
+
+  .topbar-primary-btn {
+    background: #9f1239;
+    border: 1px solid #881337;
+    color: #ffffff;
+
+    &:hover {
+      background: #881337;
+    }
+  }
+}
+
+.track-page-main {
+  flex: 1;
+  width: 100%;
+  max-width: 720px;
+  margin: 0 auto;
+  padding: 2rem 1.25rem 3.5rem;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  box-sizing: border-box;
+}
+
+.track-modal.is-page-mode {
+  max-width: 100%;
+  max-height: none;
+  overflow: visible;
+  box-shadow: 0 20px 48px rgba(0, 0, 0, 0.45);
+
+  .track-modal-header {
+    position: static;
+    border-radius: 1.25rem 1.25rem 0 0;
+  }
+}
+
+.detail-tracking-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  flex-wrap: wrap;
+}
+
+.copy-link-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  height: 26px;
+  min-height: 26px !important;
+  padding: 0 0.6rem;
+  border-radius: 9999px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.06);
+  color: #cbd5e1;
+  font-size: 0.72rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.15s ease;
+
+  &:hover {
+    background: rgba(159, 18, 57, 0.24);
+    border-color: rgba(244, 63, 94, 0.45);
+    color: #fda4af;
+  }
+
+  &.copied {
+    background: rgba(16, 185, 129, 0.18);
+    border-color: rgba(16, 185, 129, 0.4);
+    color: #6ee7b7;
+  }
+}
+
+@media (max-width: 520px) {
+  .track-page-topbar {
+    padding: 0.6rem 0.85rem;
+
+    .topbar-ghost-btn span {
+      display: none;
+    }
+  }
+
+  .track-page-main {
+    padding: 1.2rem 0.75rem 2.5rem;
+  }
+}
+
+
+// ============================================
+// 1-CLICK STUDENT SATISFACTION CHECK CARD
+// ============================================
+.satisfaction-card {
+  margin-bottom: 1.1rem;
+  padding: 0.9rem 1.05rem;
+  border-radius: 0.85rem;
+  background: rgba(15, 23, 42, 0.72);
+  border: 1px solid rgba(148, 163, 184, 0.2);
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+  transition: border-color 0.2s ease, background-color 0.2s ease;
+
+  &.rated-helpful {
+    border-color: rgba(16, 185, 129, 0.4);
+    background: rgba(16, 185, 129, 0.08);
+  }
+
+  &.rated-not_helpful {
+    border-color: rgba(244, 63, 94, 0.4);
+    background: rgba(244, 63, 94, 0.08);
+  }
+
+  .satisfaction-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.85rem;
+    flex-wrap: wrap;
+  }
+
+  .satisfaction-prompt {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+
+    .satisfaction-title {
+      font-size: 0.86rem;
+      font-weight: 700;
+      color: #f8fafc;
+    }
+
+    .satisfaction-sub {
+      font-size: 0.74rem;
+      color: #94a3b8;
+      line-height: 1.35;
+    }
+  }
+
+  .satisfaction-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+    flex-shrink: 0;
+  }
+
+  .sat-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    height: 32px;
+    padding: 0 0.75rem;
+    border-radius: 9999px;
+    border: 1px solid rgba(148, 163, 184, 0.28);
+    background: rgba(255, 255, 255, 0.05);
+    color: #e2e8f0;
+    font-size: 0.76rem;
+    font-weight: 600;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: all 0.16s ease;
+
+    &:disabled {
+      opacity: 0.55;
+      cursor: wait;
+    }
+
+    &.helpful:hover:not(:disabled),
+    &.helpful.active {
+      background: rgba(16, 185, 129, 0.22);
+      border-color: rgba(16, 185, 129, 0.55);
+      color: #6ee7b7;
+    }
+
+    &.not-helpful:hover:not(:disabled),
+    &.not-helpful.active {
+      background: rgba(239, 68, 68, 0.2);
+      border-color: rgba(248, 113, 113, 0.55);
+      color: #fca5a5;
+    }
+  }
+
+  .satisfaction-note-area {
+    padding-top: 0.55rem;
+    border-top: 1px solid rgba(148, 163, 184, 0.14);
+  }
+
+  .satisfaction-note-summary {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    flex-wrap: wrap;
+
+    .saved-note-text {
+      margin: 0;
+      font-size: 0.78rem;
+      color: #cbd5e1;
+      font-style: italic;
+      line-height: 1.4;
+      flex: 1;
+      min-width: 0;
+    }
+
+    .add-note-toggle {
+      background: transparent;
+      border: none;
+      padding: 2px 4px;
+      color: #fda4af;
+      font-size: 0.75rem;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+
+      &:hover {
+        text-decoration: underline;
+      }
+    }
+  }
+
+  .satisfaction-note-form {
+    display: flex;
+    align-items: center;
+    gap: 0.45rem;
+    flex-wrap: wrap;
+
+    input {
+      flex: 1 1 200px;
+      height: 32px;
+      padding: 0 0.7rem;
+      border-radius: 7px;
+      border: 1px solid rgba(148, 163, 184, 0.28);
+      background: #0f172a;
+      color: #f8fafc;
+      font-size: 0.78rem;
+      outline: none;
+
+      &:focus {
+        border-color: #9f1239;
+      }
+    }
+
+    .save-note-btn,
+    .cancel-note-btn {
+      height: 32px;
+      padding: 0 0.75rem;
+      border-radius: 7px;
+      font-size: 0.76rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    .save-note-btn {
+      background: #9f1239;
+      border: 1px solid #881337;
+      color: #ffffff;
+
+      &:hover:not(:disabled) {
+        background: #881337;
+      }
+    }
+
+    .cancel-note-btn {
+      background: transparent;
+      border: 1px solid rgba(148, 163, 184, 0.28);
+      color: #94a3b8;
+
+      &:hover {
+        color: #f8fafc;
+      }
+    }
+  }
+
+  .satisfaction-error {
+    margin: 0;
+    font-size: 0.75rem;
+    color: #fca5a5;
   }
 }

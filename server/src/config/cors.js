@@ -1,24 +1,41 @@
 import logger from '../utils/logger.js';
 
+const IS_PROD = process.env.NODE_ENV === 'production';
+
+const devOrigins = IS_PROD
+  ? []
+  : [
+      'http://localhost:5173',
+      'http://localhost:3000',
+      'http://127.0.0.1:3000',
+      'http://127.0.0.1:5173'
+    ];
+
 export const defaultOrigins = [
-  'http://localhost:5173',
-  'http://localhost:3000',
-  'http://127.0.0.1:3000',
-  'http://127.0.0.1:5173',
+  ...devOrigins,
   'https://ssginnovoice.cebutech.digital',
-  'http://ssginnovoice.cebutech.digital',
   'https://www.ssginnovoice.cebutech.digital'
 ];
 
-const envOrigins = process.env.ALLOWED_ORIGINS
-  ? process.env.ALLOWED_ORIGINS.split(',').map(s => s.trim().replace(/\/$/, '')).filter(Boolean)
-  : [];
+const parseOrigins = (raw) =>
+  raw
+    ? String(raw)
+        .split(',')
+        .map((s) => s.trim().replace(/\/+$/, ''))
+        .filter(Boolean)
+    : [];
+
+const envOrigins = [
+  ...parseOrigins(process.env.ALLOWED_ORIGINS),
+  ...parseOrigins(process.env.CLIENT_URL),
+  ...parseOrigins(process.env.FRONTEND_URL)
+];
 
 export const allowedOrigins = Array.from(new Set([...defaultOrigins, ...envOrigins]));
 
 export const isOriginAllowed = (origin) => {
-  if (!origin) return true; // Server-to-server or tools with no origin
-  const normalized = origin.replace(/\/$/, '');
+  if (!origin) return true; // Non-browser / server-to-server requests
+  const normalized = origin.replace(/\/+$/, '');
 
   if (allowedOrigins.includes(normalized)) {
     return true;
@@ -26,12 +43,10 @@ export const isOriginAllowed = (origin) => {
 
   try {
     const parsed = new URL(normalized);
-    const hostname = parsed.hostname;
+    // Only trust HTTPS subdomains of your institutional domain (never blanket *.vercel.app / *.onrender.com)
     if (
-      hostname === 'cebutech.digital' ||
-      hostname.endsWith('.cebutech.digital') ||
-      hostname.endsWith('.vercel.app') ||
-      hostname.endsWith('.onrender.com')
+      parsed.protocol === 'https:' &&
+      (parsed.hostname === 'cebutech.digital' || parsed.hostname.endsWith('.cebutech.digital'))
     ) {
       return true;
     }

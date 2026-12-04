@@ -18,6 +18,7 @@ import {
   IconSparkles,
   IconCpu,
   IconCopy,
+  IconLink,
   IconFolder,
   IconSearch,
   IconQrcode,
@@ -560,6 +561,12 @@ const SuggestionForm = () => {
   const copyTrackingCode = () => {
     navigator.clipboard.writeText(trackingCode);
     showToast('Tracking code copied to clipboard!', 'success');
+  };
+
+  const copyTrackingLink = () => {
+    const directUrl = `${window.location.origin}/track/${encodeURIComponent(trackingCode)}`;
+    navigator.clipboard.writeText(directUrl);
+    showToast('Direct tracking link copied to clipboard!', 'success');
   };
 
   return (
@@ -1384,6 +1391,10 @@ const SuggestionForm = () => {
                       <button type="button" className="copy-btn" onClick={copyTrackingCode}>
                         <IconCopy size={14} />
                         <span>Copy</span>
+                      </button>
+                      <button type="button" className="copy-btn" onClick={copyTrackingLink} title="Copy direct tracking URL">
+                        <IconLink size={14} />
+                        <span>Link</span>
                       </button>
                     </div>
                   </motion.div>

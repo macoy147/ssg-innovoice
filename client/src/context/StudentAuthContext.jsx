@@ -160,11 +160,18 @@ export const StudentAuthProvider = ({ children }) => {
     }
   }, [student, fetchMyReports]);
 
-  // Login with Google credential token (JWT)
-  const loginWithGoogle = async (credential) => {
+  // Login with Google ID token (credential string) or OAuth access token ({ accessToken })
+  const loginWithGoogle = async (authInput) => {
     try {
-      const res = await axios.post(`${API_URL}/api/auth/student/google`, 
-        { credential },
+      const payload = typeof authInput === 'string'
+        ? { credential: authInput }
+        : {
+            ...(authInput?.credential ? { credential: authInput.credential } : {}),
+            ...(authInput?.accessToken ? { accessToken: authInput.accessToken } : {}),
+          };
+
+      const res = await axios.post(`${API_URL}/api/auth/student/google`,
+        payload,
         { withCredentials: true }
       );
 

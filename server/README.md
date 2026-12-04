@@ -24,7 +24,7 @@ npm install
 Create `.env` file:
 ```env
 PORT=5000
-MONGODB_URI=mongodb+srv://marcomontellano147_db_user:ssg20252026@ssg.kzd7kux.mongodb.net/voiceit-shapeit?retryWrites=true&w=majority
+MONGODB_URI=mongodb+srv://<db_username>:<db_password>@<cluster>.mongodb.net/voiceit-shapeit?retryWrites=true&w=majority
 NODE_ENV=development
 ```
 
@@ -416,7 +416,7 @@ POST /api/suggestions 201 123.456 ms - 567
 
 **Connection String:**
 ```
-mongodb+srv://marcomontellano147_db_user:ssg20252026@ssg.kzd7kux.mongodb.net/voiceit-shapeit
+mongodb+srv://<db_username>:<db_password>@<cluster>.mongodb.net/voiceit-shapeit
 ```
 
 ---

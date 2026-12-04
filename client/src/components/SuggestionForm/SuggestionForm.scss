@@ -2802,13 +2802,13 @@
       justify-content: space-between;
 
       .tracking-code {
-        flex: 1;
+        flex: 1 1 100%;
         font-size: 0.96rem !important;
-        word-break: break-all;
         text-align: center;
       }
 
       .copy-btn {
+        flex: 1;
         justify-content: center;
       }
     }

@@ -73,8 +73,17 @@ const submissionLimiter = rateLimit({
   message: { success: false, message: 'Too many submissions, please try again later.' },
   standardHeaders: true,
   legacyHeaders: false,
-  // Only apply to POST requests and skip OPTIONS
-  skip: (req) => req.method !== 'POST' || req.method === 'OPTIONS'
+  // Only apply to POST requests on /api/suggestions (root creation) and skip OPTIONS
+  skip: (req) => req.method !== 'POST' || req.method === 'OPTIONS' || req.path.startsWith('/track/')
+});
+
+const trackingLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000, // 15 minutes
+  max: isDev ? 300 : 60,
+  message: { success: false, message: 'Too many tracking requests. Please wait a few minutes and try again.' },
+  standardHeaders: true,
+  legacyHeaders: false,
+  skip: (req) => req.method === 'OPTIONS'
 });
 
 // Apply general rate limiting to all requests
@@ -133,6 +142,7 @@ app.use('/api/admin/verify', authLimiter);
 app.use('/api/admin/2fa/verify', authLimiter);
 app.use('/api/admin/2fa/send-otp', authLimiter);
 app.use('/api/auth/student/google', authLimiter);
+app.use('/api/suggestions/track', trackingLimiter);
 app.use('/api/suggestions', submissionLimiter);
 
 app.use('/api/auth/student', studentAuthRoutes);

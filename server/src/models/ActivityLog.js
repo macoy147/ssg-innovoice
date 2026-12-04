@@ -43,6 +43,8 @@ const activityLogSchema = new mongoose.Schema({
       'permanent_delete',
       'empty_trash',
       'mark_read',
+      'add_internal_note',
+      'delete_internal_note',
       '2fa_enabled',
       '2fa_disabled',
       '2fa_verified',

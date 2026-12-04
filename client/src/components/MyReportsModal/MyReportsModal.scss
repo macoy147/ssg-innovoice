@@ -1232,10 +1232,11 @@
 
       .history-dot {
         position: absolute;
-        left: -21px;
+        left: -23px;
         top: 3px;
-        width: 10px;
-        height: 10px;
+        width: 12px;
+        height: 12px;
+        box-sizing: border-box;
         border-radius: 50%;
         background: #4B5563;
         border: 2px solid #111827;

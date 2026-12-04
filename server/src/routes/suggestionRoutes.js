@@ -124,4 +124,62 @@ router.get(
   }
 );
 
+// POST /api/suggestions/track/:trackingCode/satisfaction - 1-click satisfaction feedback on resolved reports
+router.post(
+  '/track/:trackingCode/satisfaction',
+  trackingCodeValidator,
+  handleValidationErrors,
+  async (req, res) => {
+    try {
+      const rating = String(req.body?.rating || '').trim();
+      if (!['helpful', 'not_helpful'].includes(rating)) {
+        return res.status(400).json({
+          success: false,
+          message: 'Rating must be either "helpful" or "not_helpful"'
+        });
+      }
+
+      const comment = typeof req.body?.comment === 'string' ? req.body.comment.trim() : undefined;
+      if (comment && comment.length > 300) {
+        return res.status(400).json({
+          success: false,
+          message: 'Optional feedback note must be 300 characters or fewer'
+        });
+      }
+
+      const result = await suggestionService.submitSatisfaction(req.params.trackingCode, {
+        rating,
+        comment
+      });
+
+      if (result.notFound) {
+        return res.status(404).json({
+          success: false,
+          message: 'Suggestion not found with this tracking code'
+        });
+      }
+
+      if (result.notResolved) {
+        return res.status(400).json({
+          success: false,
+          message: 'Satisfaction feedback is only available once a suggestion is resolved'
+        });
+      }
+
+      const responseDto = new PublicSuggestionResponseDTO(result.suggestion);
+      res.json({
+        success: true,
+        message: 'Thank you for your feedback!',
+        data: responseDto
+      });
+    } catch (error) {
+      logger.error('Error in satisfaction rating endpoint', { error: error.message });
+      res.status(500).json({
+        success: false,
+        message: 'Failed to submit feedback. Please try again later.'
+      });
+    }
+  }
+);
+
 export default router;

@@ -1,6 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
 import {
-  IconSettings,
   IconVolume,
   IconVolumeOff,
   IconSun,
@@ -19,7 +18,10 @@ import {
   IconKey,
   IconAlertTriangle,
   IconLock,
-  IconPlayerPlay
+  IconPlayerPlay,
+  IconInfoCircle,
+  IconChevronDown,
+  IconX
 } from '@tabler/icons-react';
 import API_URL from '../../config/api';
 import './AdminSettings.scss';
@@ -42,6 +44,12 @@ function AdminSettings({
   const [settings, setSettings] = useState(null);
   const [loadError, setLoadError] = useState('');
 
+  // Progressive disclosure states
+  const [openHint, setOpenHint] = useState(null); // null | 'sound' | '2fa' | 'devices'
+  const [twoFactorOpen, setTwoFactorOpen] = useState(false);
+  const [devicesOpen, setDevicesOpen] = useState(false);
+  const [smtpGuideOpen, setSmtpGuideOpen] = useState(false);
+
   // Setup wizard states
   const [setupMode, setSetupMode] = useState(null); // null | 'totp' | 'email_otp'
   const [totpSetupData, setTotpSetupData] = useState(null);
@@ -53,14 +61,18 @@ function AdminSettings({
   const [actionError, setActionError] = useState('');
   const [copiedKey, setCopiedKey] = useState(false);
 
-  // Backup codes modal/panel after enabling or regenerating
+  // Backup codes panel (revealed once after enabling/regenerating)
   const [revealedBackupCodes, setRevealedBackupCodes] = useState(null);
   const [copiedBackup, setCopiedBackup] = useState(false);
 
-  // Manage existing 2FA actions (disable / regenerate backup codes)
-  const [managePanel, setManagePanel] = useState(null); // null | 'disable' | 'regenerate'
+  // Manage existing 2FA inline confirm ('disable' | 'regenerate' | null)
+  const [managePanel, setManagePanel] = useState(null);
   const [confirmCode, setConfirmCode] = useState('');
   const [manageOtpSent, setManageOtpSent] = useState(false);
+
+  const toggleHint = (id) => {
+    setOpenHint((prev) => (prev === id ? null : id));
+  };
 
   const fetchSettings = useCallback(async () => {
     setLoading(true);
@@ -81,7 +93,7 @@ function AdminSettings({
       }
     } catch (err) {
       console.error('Error loading admin settings:', err);
-      setLoadError('Unable to reach server settings. Preference toggles still work locally.');
+      setLoadError('Unable to reach server settings.');
     } finally {
       setLoading(false);
     }
@@ -91,7 +103,6 @@ function AdminSettings({
     fetchSettings();
   }, [fetchSettings]);
 
-  // Resend countdown timer
   useEffect(() => {
     if (emailCooldown <= 0) return;
     const timer = setInterval(() => {
@@ -116,14 +127,14 @@ function AdminSettings({
     const next = !soundEnabled;
     onToggleSound(next);
     savePreferenceToServer({ soundEnabled: next });
-    showNotification(next ? 'Live audio alerts enabled' : 'Live audio alerts muted');
+    showNotification(next ? 'Sound alerts on' : 'Sound alerts muted');
   };
 
   const handleThemeChange = (nextDark) => {
     if (nextDark === darkMode) return;
     onToggleDarkMode(nextDark);
     savePreferenceToServer({ darkMode: nextDark });
-    showNotification(nextDark ? 'Switched to Dark Mode' : 'Switched to Light Mode');
+    showNotification(nextDark ? 'Dark Mode enabled' : 'Light Mode enabled');
   };
 
   const handleStartTotpSetup = async () => {
@@ -137,6 +148,7 @@ function AdminSettings({
       if (data.success && data.data) {
         setTotpSetupData(data.data);
         setSetupMode('totp');
+        setTwoFactorOpen(true);
       } else {
         setActionError(data.message || 'Failed to generate authenticator QR code.');
       }
@@ -151,7 +163,7 @@ function AdminSettings({
     e.preventDefault();
     const cleaned = totpCode.replace(/\s|-/g, '');
     if (cleaned.length !== 6) {
-      setActionError('Enter the 6-digit code shown in Google Authenticator.');
+      setActionError('Enter the 6-digit code from Google Authenticator.');
       return;
     }
     setBusyAction('totp_verify');
@@ -171,13 +183,14 @@ function AdminSettings({
         setSetupMode(null);
         setTotpSetupData(null);
         setTotpCode('');
-        showNotification('Google Authenticator 2FA is now active!');
+        setTwoFactorOpen(false);
+        showNotification('Google Authenticator 2FA enabled');
         await fetchSettings();
       } else {
-        setActionError(data.message || 'Verification failed. Double-check the 6-digit code.');
+        setActionError(data.message || 'Invalid 6-digit code.');
       }
     } catch {
-      setActionError('Could not verify code. Please try again.');
+      setActionError('Could not verify code.');
     } finally {
       setBusyAction('');
     }
@@ -195,8 +208,9 @@ function AdminSettings({
       if (data.success) {
         setSetupMode('email_otp');
         setEmailOtpSent(true);
+        setTwoFactorOpen(true);
         setEmailCooldown(data.data?.cooldownSeconds || 45);
-        showNotification(data.message || 'Verification code sent to your Gmail');
+        showNotification(data.message || 'Code sent to your Gmail');
       } else {
         if (data.waitSeconds) setEmailCooldown(data.waitSeconds);
         setActionError(data.message || 'Could not send Gmail verification code.');
@@ -232,7 +246,8 @@ function AdminSettings({
         setSetupMode(null);
         setEmailOtpSent(false);
         setEmailOtpCode('');
-        showNotification('Gmail OTP 2FA is now active!');
+        setTwoFactorOpen(false);
+        showNotification('Gmail OTP 2FA enabled');
         await fetchSettings();
       } else {
         setActionError(data.message || 'Invalid verification code.');
@@ -257,10 +272,10 @@ function AdminSettings({
       if (data.success) {
         setManageOtpSent(true);
         setEmailCooldown(data.data?.cooldownSeconds || 45);
-        showNotification(data.message || 'Security code sent to your Gmail');
+        showNotification(data.message || 'Security code sent to Gmail');
       } else {
         if (data.waitSeconds) setEmailCooldown(data.waitSeconds);
-        setActionError(data.message || 'Failed to send code to Gmail.');
+        setActionError(data.message || 'Failed to send code.');
       }
     } catch {
       setActionError('Network error sending Gmail OTP.');
@@ -272,7 +287,7 @@ function AdminSettings({
   const handleRegenerateBackupCodes = async (e) => {
     e.preventDefault();
     if (!confirmCode.trim()) {
-      setActionError('Enter your current verification code to continue.');
+      setActionError('Enter a verification code to continue.');
       return;
     }
     setBusyAction('regen_backup');
@@ -289,7 +304,7 @@ function AdminSettings({
         setManagePanel(null);
         setConfirmCode('');
         setManageOtpSent(false);
-        showNotification('Generated 8 new recovery backup codes');
+        showNotification('Generated 8 new recovery codes');
         await fetchSettings();
       } else {
         setActionError(data.message || 'Invalid verification code.');
@@ -304,7 +319,7 @@ function AdminSettings({
   const handleDisable2fa = async (e) => {
     e.preventDefault();
     if (!confirmCode.trim()) {
-      setActionError('Enter a valid 6-digit code or backup code to disable 2FA.');
+      setActionError('Enter a 6-digit code or backup code to disable 2FA.');
       return;
     }
     setBusyAction('disable_2fa');
@@ -320,6 +335,8 @@ function AdminSettings({
         sessionStorage.removeItem(ADMIN_2FA_SESSION_KEY);
         localStorage.removeItem(ADMIN_TRUST_DEVICE_KEY);
         setManagePanel(null);
+        setTwoFactorOpen(false);
+        setDevicesOpen(false);
         setConfirmCode('');
         setManageOtpSent(false);
         setRevealedBackupCodes(null);
@@ -380,25 +397,21 @@ function AdminSettings({
     try {
       await navigator.clipboard.writeText(revealedBackupCodes.join('\n'));
       setCopiedBackup(true);
-      showNotification('Recovery backup codes copied to clipboard');
+      showNotification('Recovery codes copied');
       setTimeout(() => setCopiedBackup(false), 2000);
     } catch {
-      showNotification('Failed to copy backup codes', 'error');
+      showNotification('Failed to copy codes', 'error');
     }
   };
 
   const downloadBackupCodes = () => {
     if (!revealedBackupCodes?.length) return;
     const text = [
-      'SSG InnoVoice — Admin 2FA Recovery Backup Codes',
-      `Officer Account: ${adminInfo?.email || settings?.email || 'SSG Officer'}`,
+      'SSG InnoVoice — Admin 2FA Recovery Codes',
+      `Account: ${adminInfo?.email || settings?.email || 'SSG Officer'}`,
       `Generated: ${new Date().toLocaleString()}`,
       '',
-      'Each code below can be used ONCE if you lose access to your authenticator or Gmail:',
-      '',
-      ...revealedBackupCodes.map((c, idx) => `${idx + 1}. ${c}`),
-      '',
-      'Store this file in a safe place.'
+      ...revealedBackupCodes.map((c, idx) => `${idx + 1}. ${c}`)
     ].join('\n');
 
     const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
@@ -424,156 +437,149 @@ function AdminSettings({
   const is2faEnabled = Boolean(settings?.twoFactorEnabled);
   const activeMethod = settings?.twoFactorMethod;
   const smtpReady = Boolean(settings?.smtpReady);
+  const trustedCount = settings?.trustedDevices?.length || 0;
 
   return (
     <div className="admin-settings-view">
-      {/* Header */}
-      <div className="settings-page-header">
-        <div className="settings-header-text">
-          <div className="settings-kicker">
-            <IconSettings size={14} />
-            <span>Officer Preferences & Security</span>
-          </div>
-          <h2>Admin Settings</h2>
-          <p>Configure notification sounds, appearance theme, and two-factor authentication for your SSG officer account.</p>
-        </div>
-        <div className={`settings-security-pill ${is2faEnabled ? 'enabled' : 'off'}`}>
-          {is2faEnabled ? <IconShieldCheck size={16} /> : <IconShieldLock size={16} />}
-          <span>
-            {is2faEnabled
-              ? `2FA Active (${activeMethod === 'totp' ? 'Google Authenticator' : 'Gmail OTP'})`
-              : '2FA Not Configured'}
-          </span>
-        </div>
+      <div className="settings-minimal-header">
+        <h2>Settings</h2>
+        <span className="settings-account-meta">{adminInfo?.email || settings?.email || ''}</span>
       </div>
 
-      {/* Section 1: Workspace Preferences */}
-      <section className="settings-section">
-        <div className="settings-section-head">
-          <h3>Workspace Preferences</h3>
-          <p>Stored automatically for this browser and synced with your officer profile.</p>
-        </div>
-
-        <div className="preferences-grid">
-          {/* Sound Alerts Card */}
-          <div className="pref-card">
-            <div className="pref-card-top">
-              <div className={`pref-icon ${soundEnabled ? 'active' : ''}`}>
-                {soundEnabled ? <IconVolume size={20} /> : <IconVolumeOff size={20} />}
+      {/* Group 1: Preferences */}
+      <section className="settings-group">
+        <div className="settings-group-label">Preferences</div>
+        <div className="settings-list-card">
+          {/* Row 1: Sound Alerts */}
+          <div className="settings-row-wrap">
+            <div className="settings-row">
+              <div className="settings-row-left">
+                <span className={`row-icon ${soundEnabled ? 'active' : ''}`}>
+                  {soundEnabled ? <IconVolume size={18} /> : <IconVolumeOff size={18} />}
+                </span>
+                <span className="row-title">Sound Alerts</span>
+                <button
+                  type="button"
+                  className={`row-info-btn ${openHint === 'sound' ? 'open' : ''}`}
+                  onClick={() => toggleHint('sound')}
+                  aria-label="About Sound Alerts"
+                  aria-expanded={openHint === 'sound'}
+                >
+                  <IconInfoCircle size={15} />
+                </button>
               </div>
-              <div className="pref-copy">
-                <h4>Live Audio Alerts</h4>
-                <p>Play a subtle two-tone chime whenever a new student suggestion arrives in real time.</p>
+              <div className="settings-row-right">
+                <button
+                  type="button"
+                  className="row-ghost-btn"
+                  onClick={onPlayTestChime}
+                  title="Preview alert chime"
+                >
+                  <IconPlayerPlay size={13} />
+                  <span>Test</span>
+                </button>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={soundEnabled}
+                  aria-label="Toggle sound alerts"
+                  className={`settings-switch ${soundEnabled ? 'on' : ''}`}
+                  onClick={handleSoundChange}
+                >
+                  <span className="switch-thumb" />
+                </button>
               </div>
-              <button
-                type="button"
-                role="switch"
-                aria-checked={soundEnabled}
-                aria-label="Toggle live audio alerts"
-                className={`settings-switch ${soundEnabled ? 'on' : ''}`}
-                onClick={handleSoundChange}
-              >
-                <span className="switch-thumb" />
-              </button>
             </div>
-            <div className="pref-card-footer">
-              <span className="pref-status-text">
-                Status: <strong>{soundEnabled ? 'Sound On' : 'Muted'}</strong>
-              </span>
-              <button
-                type="button"
-                className="pref-secondary-btn"
-                onClick={onPlayTestChime}
-              >
-                <IconPlayerPlay size={14} />
-                <span>Test Chime</span>
-              </button>
-            </div>
+            {openHint === 'sound' && (
+              <div className="row-hint-drawer">
+                Plays a soft chime when new student suggestions arrive in real time.
+              </div>
+            )}
           </div>
 
-          {/* Appearance / Dark Mode Card */}
-          <div className="pref-card">
-            <div className="pref-card-top">
-              <div className={`pref-icon ${darkMode ? 'active' : ''}`}>
-                {darkMode ? <IconMoon size={20} /> : <IconSun size={20} />}
+          {/* Row 2: Appearance */}
+          <div className="settings-row-wrap">
+            <div className="settings-row">
+              <div className="settings-row-left">
+                <span className={`row-icon ${darkMode ? 'active' : ''}`}>
+                  {darkMode ? <IconMoon size={18} /> : <IconSun size={18} />}
+                </span>
+                <span className="row-title">Appearance</span>
               </div>
-              <div className="pref-copy">
-                <h4>Appearance Theme</h4>
-                <p>Choose between crisp institutional Light Mode and low-glare Dark Mode across the admin workspace.</p>
+              <div className="settings-row-right">
+                <div className="compact-segmented" role="radiogroup" aria-label="Appearance theme">
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={!darkMode}
+                    className={`seg-btn ${!darkMode ? 'active' : ''}`}
+                    onClick={() => handleThemeChange(false)}
+                  >
+                    <IconSun size={14} />
+                    <span>Light</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={darkMode}
+                    className={`seg-btn ${darkMode ? 'active' : ''}`}
+                    onClick={() => handleThemeChange(true)}
+                  >
+                    <IconMoon size={14} />
+                    <span>Dark</span>
+                  </button>
+                </div>
               </div>
-            </div>
-            <div className="theme-segmented" role="radiogroup" aria-label="Admin panel theme">
-              <button
-                type="button"
-                role="radio"
-                aria-checked={!darkMode}
-                className={`theme-option ${!darkMode ? 'active' : ''}`}
-                onClick={() => handleThemeChange(false)}
-              >
-                <IconSun size={16} />
-                <span>Light Mode</span>
-              </button>
-              <button
-                type="button"
-                role="radio"
-                aria-checked={darkMode}
-                className={`theme-option ${darkMode ? 'active' : ''}`}
-                onClick={() => handleThemeChange(true)}
-              >
-                <IconMoon size={16} />
-                <span>Dark Mode</span>
-              </button>
             </div>
           </div>
         </div>
       </section>
 
-      {/* Section 2: Two-Factor Authentication */}
-      <section className="settings-section">
-        <div className="settings-section-head">
-          <h3>Two-Factor Authentication (2FA)</h3>
-          <p>
-            Add a second verification step when accessing the Admin Panel with{' '}
-            <strong>{adminInfo?.email || settings?.email || 'your officer Gmail'}</strong>.
-            You can optionally trust a device for 7 days during sign-in.
-          </p>
-        </div>
+      {/* Group 2: Security */}
+      <section className="settings-group">
+        <div className="settings-group-label">Security</div>
 
         {loadError && (
           <div className="settings-banner warning">
-            <IconAlertTriangle size={18} />
+            <IconAlertTriangle size={16} />
             <span>{loadError}</span>
           </div>
         )}
 
         {actionError && (
           <div className="settings-banner error">
-            <IconAlertTriangle size={18} />
+            <IconAlertTriangle size={16} />
             <span>{actionError}</span>
+            <button
+              type="button"
+              className="banner-close"
+              onClick={() => setActionError('')}
+              aria-label="Dismiss error"
+            >
+              <IconX size={14} />
+            </button>
           </div>
         )}
 
-        {/* Newly Generated Recovery Backup Codes Banner */}
+        {/* One-time Recovery Codes Reveal */}
         {revealedBackupCodes && revealedBackupCodes.length > 0 && (
           <div className="backup-codes-reveal-card">
             <div className="backup-reveal-head">
               <div className="backup-reveal-title">
-                <IconKey size={20} />
+                <IconKey size={18} />
                 <div>
-                  <h4>Save Your Recovery Backup Codes</h4>
-                  <p>
-                    Each code can be used <strong>once</strong> to sign in if you lose your phone or cannot receive Gmail OTPs. These codes will not be shown again.
-                  </p>
+                  <h4>Save Your Recovery Codes</h4>
+                  <p>Shown once. Store safely in case you lose access to your 2FA device.</p>
                 </div>
               </div>
               <div className="backup-reveal-actions">
                 <button type="button" className="btn-outline-sm" onClick={copyBackupCodes}>
-                  {copiedBackup ? <IconCheck size={15} /> : <IconCopy size={15} />}
-                  <span>{copiedBackup ? 'Copied' : 'Copy All'}</span>
+                  {copiedBackup ? <IconCheck size={14} /> : <IconCopy size={14} />}
+                  <span>{copiedBackup ? 'Copied' : 'Copy'}</span>
                 </button>
                 <button type="button" className="btn-primary-sm" onClick={downloadBackupCodes}>
-                  <IconDownload size={15} />
-                  <span>Download .txt</span>
+                  <IconDownload size={14} />
+                  <span>.txt</span>
                 </button>
               </div>
             </div>
@@ -588,295 +594,203 @@ function AdminSettings({
                 className="btn-text-dismiss"
                 onClick={() => setRevealedBackupCodes(null)}
               >
-                I have saved these codes safely — Hide
+                Done — Hide codes
               </button>
             </div>
           </div>
         )}
 
-        {loading ? (
-          <div className="settings-loading-card">
-            <div className="settings-spinner" />
-            <span>Loading two-factor security configuration...</span>
-          </div>
-        ) : (
-          <>
-            {/* Active 2FA Overview Card */}
-            {is2faEnabled && (
-              <div className="active-2fa-card">
-                <div className="active-2fa-info">
-                  <div className="active-2fa-icon">
-                    {activeMethod === 'totp' ? <IconQrcode size={24} /> : <IconMail size={24} />}
-                  </div>
-                  <div className="active-2fa-meta">
-                    <div className="active-2fa-title-row">
-                      <h4>
-                        {activeMethod === 'totp'
-                          ? 'Google Authenticator (TOTP App)'
-                          : 'Gmail Email OTP'}
-                      </h4>
-                      <span className="status-badge-active">Enabled</span>
-                    </div>
-                    <p>
-                      {activeMethod === 'totp'
-                        ? '6-digit rotating codes from Google Authenticator, Authy, or any TOTP app.'
-                        : `6-digit one-time codes delivered to ${settings?.emailMasked || adminInfo?.email}.`}
-                    </p>
-                    <div className="active-2fa-stats">
-                      <span>Enabled: <strong>{formatShortDate(settings?.enabledAt)}</strong></span>
-                      <span>·</span>
-                      <span>Backup codes left: <strong>{settings?.backupCodesRemaining ?? 0} / 8</strong></span>
-                      <span>·</span>
-                      <span>Trusted devices: <strong>{settings?.trustedDevicesCount ?? 0}</strong></span>
-                    </div>
-                  </div>
-                </div>
-
-                <div className="active-2fa-controls">
-                  <button
-                    type="button"
-                    className="btn-outline-sm"
-                    onClick={() => {
-                      setActionError('');
-                      setConfirmCode('');
-                      setManageOtpSent(false);
-                      setSetupMode(null);
-                      setManagePanel(managePanel === 'regenerate' ? null : 'regenerate');
-                    }}
-                  >
-                    <IconKey size={15} />
-                    <span>New Backup Codes</span>
-                  </button>
-                  <button
-                    type="button"
-                    className="btn-danger-outline-sm"
-                    onClick={() => {
-                      setActionError('');
-                      setConfirmCode('');
-                      setManageOtpSent(false);
-                      setSetupMode(null);
-                      setManagePanel(managePanel === 'disable' ? null : 'disable');
-                    }}
-                  >
-                    <IconShieldOff size={15} />
-                    <span>Disable 2FA</span>
-                  </button>
-                </div>
+        <div className="settings-list-card">
+          {/* Row 1: Two-Factor Authentication */}
+          <div className="settings-row-wrap">
+            <div className="settings-row">
+              <div className="settings-row-left">
+                <span className={`row-icon ${is2faEnabled ? 'success' : ''}`}>
+                  {is2faEnabled ? <IconShieldCheck size={18} /> : <IconShieldLock size={18} />}
+                </span>
+                <span className="row-title">Two-Factor Authentication</span>
+                <button
+                  type="button"
+                  className={`row-info-btn ${openHint === '2fa' ? 'open' : ''}`}
+                  onClick={() => toggleHint('2fa')}
+                  aria-label="About Two-Factor Authentication"
+                  aria-expanded={openHint === '2fa'}
+                >
+                  <IconInfoCircle size={15} />
+                </button>
               </div>
-            )}
 
-            {/* Inline Verification Form for Regenerating Backup Codes or Disabling 2FA */}
-            {is2faEnabled && managePanel && (
-              <form
-                className={`manage-2fa-form ${managePanel === 'disable' ? 'danger' : ''}`}
-                onSubmit={managePanel === 'disable' ? handleDisable2fa : handleRegenerateBackupCodes}
-              >
-                <div className="manage-form-head">
-                  <h4>
-                    {managePanel === 'disable'
-                      ? 'Confirm Disabling Two-Factor Authentication'
-                      : 'Generate Fresh Recovery Backup Codes'}
-                  </h4>
-                  <p>
-                    {managePanel === 'disable'
-                      ? 'This will remove 2FA protection and revoke all trusted devices. Enter a verification code to confirm.'
-                      : 'Your previous backup codes will immediately stop working. Verify your identity to continue.'}
-                  </p>
-                </div>
-
-                {activeMethod === 'email_otp' && (
-                  <div className="manage-otp-trigger">
+              <div className="settings-row-right">
+                {loading ? (
+                  <span className="row-muted-text">Checking...</span>
+                ) : (
+                  <>
+                    <span className={`row-status-chip ${is2faEnabled ? 'on' : 'off'}`}>
+                      {is2faEnabled
+                        ? activeMethod === 'totp'
+                          ? 'Google Authenticator'
+                          : 'Gmail OTP'
+                        : 'Off'}
+                    </span>
                     <button
                       type="button"
-                      className="btn-outline-sm"
-                      disabled={busyAction === 'manage_otp' || emailCooldown > 0}
-                      onClick={() => handleSendManageOtp(managePanel === 'disable' ? 'disable' : 'regenerate')}
+                      className={`row-action-btn ${!is2faEnabled ? 'primary' : ''} ${twoFactorOpen ? 'open' : ''}`}
+                      onClick={() => {
+                        setTwoFactorOpen((prev) => !prev);
+                        setActionError('');
+                        if (twoFactorOpen) {
+                          setSetupMode(null);
+                          setManagePanel(null);
+                        }
+                      }}
                     >
-                      <IconMail size={15} />
-                      <span>
-                        {busyAction === 'manage_otp'
-                          ? 'Sending...'
-                          : emailCooldown > 0
-                          ? `Resend in ${emailCooldown}s`
-                          : manageOtpSent
-                          ? 'Resend Gmail Code'
-                          : 'Send Confirmation Code to Gmail'}
-                      </span>
+                      <span>{is2faEnabled ? 'Manage' : 'Set Up'}</span>
+                      <IconChevronDown size={14} className="chevron-icon" />
                     </button>
-                  </div>
+                  </>
                 )}
-
-                <div className="manage-form-row">
-                  <input
-                    type="text"
-                    className="otp-code-input"
-                    placeholder={activeMethod === 'totp' ? '6-digit code or XXXX-XXXX backup' : '6-digit Gmail OTP or backup code'}
-                    value={confirmCode}
-                    onChange={(e) => setConfirmCode(e.target.value)}
-                    autoComplete="one-time-code"
-                  />
-                  <button
-                    type="submit"
-                    className={managePanel === 'disable' ? 'btn-danger-solid' : 'btn-primary-sm'}
-                    disabled={Boolean(busyAction)}
-                  >
-                    {busyAction
-                      ? 'Verifying...'
-                      : managePanel === 'disable'
-                      ? 'Confirm Disable'
-                      : 'Generate 8 Codes'}
-                  </button>
-                  <button
-                    type="button"
-                    className="btn-ghost-sm"
-                    onClick={() => {
-                      setManagePanel(null);
-                      setConfirmCode('');
-                      setActionError('');
-                    }}
-                  >
-                    Cancel
-                  </button>
-                </div>
-              </form>
-            )}
-
-            {/* 2FA Method Selection Cards (Enable or Switch Method) */}
-            <div className="twofa-methods-grid">
-              {/* Method 1: Google Authenticator (TOTP) */}
-              <div className={`method-card ${activeMethod === 'totp' && is2faEnabled ? 'is-active' : ''}`}>
-                <div className="method-card-head">
-                  <div className="method-icon totp">
-                    <IconQrcode size={22} />
-                  </div>
-                  <div className="method-badges">
-                    <span className="method-tag recommended">Recommended</span>
-                    {activeMethod === 'totp' && is2faEnabled && (
-                      <span className="method-tag active">Active</span>
-                    )}
-                  </div>
-                </div>
-                <h4>Google Authenticator</h4>
-                <p>
-                  Scan a QR code with Google Authenticator, Authy, or Microsoft Authenticator. Works offline immediately with zero email configuration.
-                </p>
-                <div className="method-card-footer">
-                  <button
-                    type="button"
-                    className={activeMethod === 'totp' && is2faEnabled ? 'btn-outline-sm' : 'btn-primary-sm'}
-                    disabled={busyAction === 'totp_start'}
-                    onClick={handleStartTotpSetup}
-                  >
-                    <IconQrcode size={15} />
-                    <span>
-                      {busyAction === 'totp_start'
-                        ? 'Generating QR...'
-                        : activeMethod === 'totp' && is2faEnabled
-                        ? 'Reconfigure Authenticator'
-                        : is2faEnabled
-                        ? 'Switch to Authenticator'
-                        : 'Set Up Google Authenticator'}
-                    </span>
-                  </button>
-                </div>
-              </div>
-
-              {/* Method 2: Gmail Email OTP */}
-              <div className={`method-card ${activeMethod === 'email_otp' && is2faEnabled ? 'is-active' : ''}`}>
-                <div className="method-card-head">
-                  <div className="method-icon email">
-                    <IconMail size={22} />
-                  </div>
-                  <div className="method-badges">
-                    <span className={`method-tag ${smtpReady ? 'ready' : 'pending'}`}>
-                      {smtpReady ? 'SMTP Ready' : 'SMTP Setup Needed'}
-                    </span>
-                    {activeMethod === 'email_otp' && is2faEnabled && (
-                      <span className="method-tag active">Active</span>
-                    )}
-                  </div>
-                </div>
-                <h4>Gmail Email OTP</h4>
-                <p>
-                  Receive a fresh 6-digit verification code directly at{' '}
-                  <strong>{settings?.emailMasked || adminInfo?.email || 'your officer Gmail'}</strong> whenever you sign in from a new browser.
-                </p>
-
-                {!smtpReady && (
-                  <div className="smtp-guide-box">
-                    <strong>Enable Gmail OTP on your server:</strong>
-                    <ol>
-                      <li>Turn on Google 2-Step Verification and create an <strong>App Password</strong> in Google Account Security.</li>
-                      <li>Add <code>SMTP_USER</code> and <code>SMTP_PASS</code> to <code>server/.env</code>.</li>
-                      <li>Restart the backend server, then click below.</li>
-                    </ol>
-                  </div>
-                )}
-
-                <div className="method-card-footer">
-                  <button
-                    type="button"
-                    className={activeMethod === 'email_otp' && is2faEnabled ? 'btn-outline-sm' : 'btn-primary-sm'}
-                    disabled={!smtpReady || busyAction === 'email_send' || emailCooldown > 0}
-                    onClick={handleSendEmailSetupOtp}
-                  >
-                    <IconMail size={15} />
-                    <span>
-                      {busyAction === 'email_send'
-                        ? 'Sending Code...'
-                        : emailCooldown > 0 && setupMode === 'email_otp'
-                        ? `Wait ${emailCooldown}s`
-                        : activeMethod === 'email_otp' && is2faEnabled
-                        ? 'Re-verify Gmail OTP'
-                        : is2faEnabled
-                        ? 'Switch to Gmail OTP'
-                        : 'Set Up Gmail OTP'}
-                    </span>
-                  </button>
-                </div>
               </div>
             </div>
 
-            {/* Inline Google Authenticator QR Setup Wizard */}
-            {setupMode === 'totp' && totpSetupData && (
-              <div className="setup-wizard-card">
-                <div className="wizard-header">
-                  <div>
-                    <h4>Set Up Google Authenticator</h4>
-                    <p>Scan the QR code below with Google Authenticator (or enter the key manually), then enter the 6-digit code to activate.</p>
-                  </div>
-                  <button
-                    type="button"
-                    className="btn-ghost-sm"
-                    onClick={() => {
-                      setSetupMode(null);
-                      setTotpSetupData(null);
-                      setTotpCode('');
-                      setActionError('');
-                    }}
-                  >
-                    Cancel
-                  </button>
-                </div>
+            {openHint === '2fa' && (
+              <div className="row-hint-drawer">
+                Requires a 6-digit code from Google Authenticator or Gmail OTP on new Admin Panel logins.
+              </div>
+            )}
 
-                <div className="totp-wizard-body">
-                  <div className="qr-frame">
-                    <img src={totpSetupData.qrDataUrl} alt="Google Authenticator QR Code" />
-                  </div>
+            {/* Progressive Disclosure Drawer for 2FA Setup & Management */}
+            {!loading && twoFactorOpen && (
+              <div className="row-expand-drawer">
+                {/* Method Picker (shown when setting up or switching) */}
+                {!setupMode && (
+                  <div className="drawer-method-list">
+                    <div className={`drawer-method-row ${is2faEnabled && activeMethod === 'totp' ? 'active' : ''}`}>
+                      <div className="drawer-method-left">
+                        <span className="drawer-method-icon totp">
+                          <IconQrcode size={18} />
+                        </span>
+                        <div className="drawer-method-text">
+                          <span className="drawer-method-name">
+                            Google Authenticator
+                            {is2faEnabled && activeMethod === 'totp' && <span className="mini-tag active">Active</span>}
+                          </span>
+                          <span className="drawer-method-sub">6-digit app code · No SMTP needed</span>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        className={is2faEnabled && activeMethod === 'totp' ? 'btn-outline-sm' : 'btn-primary-sm'}
+                        disabled={busyAction === 'totp_start'}
+                        onClick={handleStartTotpSetup}
+                      >
+                        {busyAction === 'totp_start'
+                          ? 'Loading...'
+                          : is2faEnabled && activeMethod === 'totp'
+                          ? 'Reconfigure'
+                          : is2faEnabled
+                          ? 'Switch'
+                          : 'Configure'}
+                      </button>
+                    </div>
 
-                  <div className="totp-instructions">
-                    <div className="wizard-step">
-                      <span className="step-num">1</span>
-                      <div>
-                        <strong>Scan with Google Authenticator</strong>
-                        <p>Open the app on your phone, tap <strong>+</strong> → <em>Scan a QR code</em>.</p>
+                    <div className={`drawer-method-row ${is2faEnabled && activeMethod === 'email_otp' ? 'active' : ''}`}>
+                      <div className="drawer-method-left">
+                        <span className="drawer-method-icon email">
+                          <IconMail size={18} />
+                        </span>
+                        <div className="drawer-method-text">
+                          <span className="drawer-method-name">
+                            Gmail Email OTP
+                            {is2faEnabled && activeMethod === 'email_otp' && <span className="mini-tag active">Active</span>}
+                            {!smtpReady && <span className="mini-tag warn">SMTP needed</span>}
+                          </span>
+                          <span className="drawer-method-sub">
+                            Code sent to {settings?.emailMasked || adminInfo?.email}
+                          </span>
+                        </div>
+                      </div>
+                      <div className="drawer-method-actions">
+                        {!smtpReady && (
+                          <button
+                            type="button"
+                            className="row-ghost-btn"
+                            onClick={() => setSmtpGuideOpen((prev) => !prev)}
+                          >
+                            {smtpGuideOpen ? 'Hide guide' : 'Setup guide'}
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          className={is2faEnabled && activeMethod === 'email_otp' ? 'btn-outline-sm' : 'btn-primary-sm'}
+                          disabled={!smtpReady || busyAction === 'email_send' || emailCooldown > 0}
+                          onClick={handleSendEmailSetupOtp}
+                        >
+                          {busyAction === 'email_send'
+                            ? 'Sending...'
+                            : emailCooldown > 0
+                            ? `${emailCooldown}s`
+                            : is2faEnabled && activeMethod === 'email_otp'
+                            ? 'Re-verify'
+                            : is2faEnabled
+                            ? 'Switch'
+                            : 'Send Code'}
+                        </button>
                       </div>
                     </div>
 
-                    <div className="wizard-step">
-                      <span className="step-num">2</span>
-                      <div className="manual-key-block">
-                        <strong>Or enter this setup key manually</strong>
+                    {!smtpReady && smtpGuideOpen && (
+                      <div className="compact-smtp-guide">
+                        Add <code>SMTP_USER</code> and a 16-char Google App Password as <code>SMTP_PASS</code> in <code>server/.env</code> (and Render), then restart the backend.
+                      </div>
+                    )}
+
+                    {/* Disable 2FA row inside Manage drawer */}
+                    {is2faEnabled && (
+                      <div className="drawer-footer-bar">
+                        <span className="drawer-meta">
+                          Enabled {formatShortDate(settings?.enabledAt)}
+                        </span>
+                        <button
+                          type="button"
+                          className="btn-danger-text"
+                          onClick={() => {
+                            setActionError('');
+                            setConfirmCode('');
+                            setManageOtpSent(false);
+                            setManagePanel(managePanel === 'disable' ? null : 'disable');
+                          }}
+                        >
+                          <IconShieldOff size={14} />
+                          <span>Disable 2FA</span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* Google Authenticator QR Wizard */}
+                {setupMode === 'totp' && totpSetupData && (
+                  <div className="inline-wizard">
+                    <div className="inline-wizard-top">
+                      <strong>Scan QR with Google Authenticator</strong>
+                      <button
+                        type="button"
+                        className="row-ghost-btn"
+                        onClick={() => {
+                          setSetupMode(null);
+                          setTotpSetupData(null);
+                          setTotpCode('');
+                          setActionError('');
+                        }}
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                    <div className="totp-compact-grid">
+                      <div className="qr-frame">
+                        <img src={totpSetupData.qrDataUrl} alt="Google Authenticator QR Code" />
+                      </div>
+                      <form className="totp-compact-right" onSubmit={handleConfirmTotpSetup}>
                         <div className="manual-key-row">
                           <code>{totpSetupData.manualKey}</code>
                           <button type="button" className="btn-copy-key" onClick={copyManualKey}>
@@ -884,13 +798,6 @@ function AdminSettings({
                             <span>{copiedKey ? 'Copied' : 'Copy'}</span>
                           </button>
                         </div>
-                      </div>
-                    </div>
-
-                    <form className="wizard-step verify-step" onSubmit={handleConfirmTotpSetup}>
-                      <span className="step-num">3</span>
-                      <div className="verify-step-body">
-                        <strong>Enter the 6-digit verification code</strong>
                         <div className="verify-input-row">
                           <input
                             type="text"
@@ -908,134 +815,279 @@ function AdminSettings({
                             className="btn-primary-sm"
                             disabled={busyAction === 'totp_verify'}
                           >
-                            <IconShieldCheck size={16} />
-                            <span>{busyAction === 'totp_verify' ? 'Verifying...' : 'Verify & Enable 2FA'}</span>
+                            {busyAction === 'totp_verify' ? 'Verifying...' : 'Verify & Enable'}
                           </button>
                         </div>
-                      </div>
-                    </form>
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {/* Inline Gmail OTP Setup Wizard */}
-            {setupMode === 'email_otp' && emailOtpSent && (
-              <form className="setup-wizard-card" onSubmit={handleConfirmEmailSetup}>
-                <div className="wizard-header">
-                  <div>
-                    <h4>Verify Your Gmail Inbox</h4>
-                    <p>
-                      We sent a 6-digit verification code to{' '}
-                      <strong>{settings?.emailMasked || adminInfo?.email}</strong>. Enter it below within 10 minutes.
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    className="btn-ghost-sm"
-                    onClick={() => {
-                      setSetupMode(null);
-                      setEmailOtpSent(false);
-                      setEmailOtpCode('');
-                      setActionError('');
-                    }}
-                  >
-                    Cancel
-                  </button>
-                </div>
-
-                <div className="email-wizard-row">
-                  <input
-                    type="text"
-                    inputMode="numeric"
-                    maxLength={7}
-                    className="otp-code-input"
-                    placeholder="000 000"
-                    value={emailOtpCode}
-                    onChange={(e) => setEmailOtpCode(e.target.value.replace(/[^0-9\s-]/g, ''))}
-                    autoComplete="one-time-code"
-                    autoFocus
-                  />
-                  <button
-                    type="submit"
-                    className="btn-primary-sm"
-                    disabled={busyAction === 'email_verify'}
-                  >
-                    <IconShieldCheck size={16} />
-                    <span>{busyAction === 'email_verify' ? 'Verifying...' : 'Verify & Enable Gmail 2FA'}</span>
-                  </button>
-                  <button
-                    type="button"
-                    className="btn-outline-sm"
-                    disabled={emailCooldown > 0 || busyAction === 'email_send'}
-                    onClick={handleSendEmailSetupOtp}
-                  >
-                    <IconRefresh size={15} />
-                    <span>{emailCooldown > 0 ? `Resend in ${emailCooldown}s` : 'Resend Code'}</span>
-                  </button>
-                </div>
-              </form>
-            )}
-
-            {/* Trusted Devices Section (Shown when 2FA is active) */}
-            {is2faEnabled && (
-              <div className="trusted-devices-card">
-                <div className="trusted-head">
-                  <div className="trusted-title-group">
-                    <IconDevices size={20} />
-                    <div>
-                      <h4>Trusted Devices (7-Day Sessions)</h4>
-                      <p>Browsers where you chose "Trust this device for 7 days" skip 2FA until expiration or revocation.</p>
+                      </form>
                     </div>
                   </div>
-                  {(settings?.trustedDevices?.length || 0) > 0 && (
-                    <button
-                      type="button"
-                      className="btn-danger-outline-sm"
-                      disabled={busyAction === 'revoke_all'}
-                      onClick={() => handleRevokeDevice(null)}
-                    >
-                      <IconLock size={14} />
-                      <span>{busyAction === 'revoke_all' ? 'Revoking...' : 'Revoke All Devices'}</span>
-                    </button>
-                  )}
-                </div>
+                )}
 
-                {(settings?.trustedDevices?.length || 0) === 0 ? (
-                  <div className="trusted-empty">
-                    No trusted devices yet. Every new browser session will ask for your 2FA code.
-                  </div>
-                ) : (
-                  <div className="trusted-list">
-                    {settings.trustedDevices.map((device) => (
-                      <div key={device.id} className="trusted-row">
-                        <div className="trusted-row-info">
-                          <span className="trusted-device-name">
-                            {device.label}
-                            {device.isCurrent && <span className="current-device-pill">This device</span>}
-                          </span>
-                          <span className="trusted-device-meta">
-                            Trusted on {formatShortDate(device.createdAt)} · Expires {formatShortDate(device.expiresAt)}
-                          </span>
-                        </div>
+                {/* Gmail OTP Setup Wizard */}
+                {setupMode === 'email_otp' && emailOtpSent && (
+                  <form className="inline-wizard" onSubmit={handleConfirmEmailSetup}>
+                    <div className="inline-wizard-top">
+                      <strong>Enter code sent to {settings?.emailMasked || adminInfo?.email}</strong>
+                      <button
+                        type="button"
+                        className="row-ghost-btn"
+                        onClick={() => {
+                          setSetupMode(null);
+                          setEmailOtpSent(false);
+                          setEmailOtpCode('');
+                          setActionError('');
+                        }}
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                    <div className="verify-input-row">
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        maxLength={7}
+                        className="otp-code-input"
+                        placeholder="000 000"
+                        value={emailOtpCode}
+                        onChange={(e) => setEmailOtpCode(e.target.value.replace(/[^0-9\s-]/g, ''))}
+                        autoComplete="one-time-code"
+                        autoFocus
+                      />
+                      <button
+                        type="submit"
+                        className="btn-primary-sm"
+                        disabled={busyAction === 'email_verify'}
+                      >
+                        {busyAction === 'email_verify' ? 'Verifying...' : 'Verify & Enable'}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn-outline-sm"
+                        disabled={emailCooldown > 0 || busyAction === 'email_send'}
+                        onClick={handleSendEmailSetupOtp}
+                      >
+                        <IconRefresh size={14} />
+                        <span>{emailCooldown > 0 ? `${emailCooldown}s` : 'Resend'}</span>
+                      </button>
+                    </div>
+                  </form>
+                )}
+
+                {/* Inline Disable Confirm */}
+                {is2faEnabled && managePanel === 'disable' && !setupMode && (
+                  <form className="inline-confirm-box danger" onSubmit={handleDisable2fa}>
+                    <div className="inline-confirm-top">
+                      <strong>Confirm disabling 2FA</strong>
+                      {activeMethod === 'email_otp' && (
                         <button
                           type="button"
-                          className="btn-revoke-item"
-                          disabled={busyAction === `revoke_${device.id}`}
-                          onClick={() => handleRevokeDevice(device.id)}
-                          title="Revoke trust for this browser"
+                          className="btn-outline-sm"
+                          disabled={busyAction === 'manage_otp' || emailCooldown > 0}
+                          onClick={() => handleSendManageOtp('disable')}
                         >
-                          <IconTrash size={15} />
-                          <span>Revoke</span>
+                          <IconMail size={14} />
+                          <span>
+                            {emailCooldown > 0 ? `${emailCooldown}s` : manageOtpSent ? 'Resend' : 'Send Gmail Code'}
+                          </span>
                         </button>
-                      </div>
-                    ))}
-                  </div>
+                      )}
+                    </div>
+                    <div className="verify-input-row">
+                      <input
+                        type="text"
+                        className="otp-code-input"
+                        placeholder="6-digit or backup code"
+                        value={confirmCode}
+                        onChange={(e) => setConfirmCode(e.target.value)}
+                        autoComplete="one-time-code"
+                        autoFocus
+                      />
+                      <button type="submit" className="btn-danger-solid" disabled={Boolean(busyAction)}>
+                        {busyAction === 'disable_2fa' ? 'Disabling...' : 'Disable'}
+                      </button>
+                      <button
+                        type="button"
+                        className="row-ghost-btn"
+                        onClick={() => {
+                          setManagePanel(null);
+                          setConfirmCode('');
+                        }}
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  </form>
                 )}
               </div>
             )}
-          </>
-        )}
+          </div>
+
+          {/* Row 2 (only when 2FA enabled): Recovery Codes */}
+          {!loading && is2faEnabled && (
+            <div className="settings-row-wrap">
+              <div className="settings-row">
+                <div className="settings-row-left">
+                  <span className="row-icon">
+                    <IconKey size={18} />
+                  </span>
+                  <span className="row-title">Recovery Codes</span>
+                </div>
+                <div className="settings-row-right">
+                  <span className="row-muted-text">{settings?.backupCodesRemaining ?? 0} / 8 left</span>
+                  <button
+                    type="button"
+                    className={`row-action-btn ${managePanel === 'regenerate' ? 'open' : ''}`}
+                    onClick={() => {
+                      setActionError('');
+                      setConfirmCode('');
+                      setManageOtpSent(false);
+                      setManagePanel(managePanel === 'regenerate' ? null : 'regenerate');
+                    }}
+                  >
+                    <span>Regenerate</span>
+                  </button>
+                </div>
+              </div>
+
+              {managePanel === 'regenerate' && (
+                <div className="row-expand-drawer">
+                  <form className="inline-confirm-box" onSubmit={handleRegenerateBackupCodes}>
+                    <div className="inline-confirm-top">
+                      <strong>Verify to replace existing recovery codes</strong>
+                      {activeMethod === 'email_otp' && (
+                        <button
+                          type="button"
+                          className="btn-outline-sm"
+                          disabled={busyAction === 'manage_otp' || emailCooldown > 0}
+                          onClick={() => handleSendManageOtp('regenerate')}
+                        >
+                          <IconMail size={14} />
+                          <span>
+                            {emailCooldown > 0 ? `${emailCooldown}s` : manageOtpSent ? 'Resend' : 'Send Gmail Code'}
+                          </span>
+                        </button>
+                      )}
+                    </div>
+                    <div className="verify-input-row">
+                      <input
+                        type="text"
+                        className="otp-code-input"
+                        placeholder="6-digit verification code"
+                        value={confirmCode}
+                        onChange={(e) => setConfirmCode(e.target.value)}
+                        autoComplete="one-time-code"
+                        autoFocus
+                      />
+                      <button type="submit" className="btn-primary-sm" disabled={Boolean(busyAction)}>
+                        {busyAction === 'regen_backup' ? 'Generating...' : 'Generate 8 Codes'}
+                      </button>
+                      <button
+                        type="button"
+                        className="row-ghost-btn"
+                        onClick={() => {
+                          setManagePanel(null);
+                          setConfirmCode('');
+                        }}
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  </form>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Row 3 (only when 2FA enabled): Trusted Devices */}
+          {!loading && is2faEnabled && (
+            <div className="settings-row-wrap">
+              <div className="settings-row">
+                <div className="settings-row-left">
+                  <span className="row-icon">
+                    <IconDevices size={18} />
+                  </span>
+                  <span className="row-title">Trusted Devices</span>
+                  <button
+                    type="button"
+                    className={`row-info-btn ${openHint === 'devices' ? 'open' : ''}`}
+                    onClick={() => toggleHint('devices')}
+                    aria-label="About Trusted Devices"
+                    aria-expanded={openHint === 'devices'}
+                  >
+                    <IconInfoCircle size={15} />
+                  </button>
+                </div>
+                <div className="settings-row-right">
+                  <span className="row-muted-text">
+                    {trustedCount === 0 ? 'None' : `${trustedCount} active`}
+                  </span>
+                  <button
+                    type="button"
+                    className={`row-action-btn ${devicesOpen ? 'open' : ''}`}
+                    onClick={() => setDevicesOpen((prev) => !prev)}
+                  >
+                    <span>{devicesOpen ? 'Hide' : 'View'}</span>
+                    <IconChevronDown size={14} className="chevron-icon" />
+                  </button>
+                </div>
+              </div>
+
+              {openHint === 'devices' && (
+                <div className="row-hint-drawer">
+                  Browsers marked "Trust this device for 7 days" skip 2FA until expiration or revocation.
+                </div>
+              )}
+
+              {devicesOpen && (
+                <div className="row-expand-drawer">
+                  {trustedCount === 0 ? (
+                    <div className="trusted-empty-compact">No trusted browsers currently saved.</div>
+                  ) : (
+                    <div className="trusted-list-compact">
+                      {settings.trustedDevices.map((device) => (
+                        <div key={device.id} className="trusted-row">
+                          <div className="trusted-row-info">
+                            <span className="trusted-device-name">
+                              {device.label}
+                              {device.isCurrent && <span className="current-device-pill">This device</span>}
+                            </span>
+                            <span className="trusted-device-meta">
+                              Expires {formatShortDate(device.expiresAt)}
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            className="btn-revoke-item"
+                            disabled={busyAction === `revoke_${device.id}`}
+                            onClick={() => handleRevokeDevice(device.id)}
+                          >
+                            <IconTrash size={14} />
+                            <span>Revoke</span>
+                          </button>
+                        </div>
+                      ))}
+
+                      {trustedCount > 1 && (
+                        <div className="drawer-footer-bar">
+                          <span />
+                          <button
+                            type="button"
+                            className="btn-danger-text"
+                            disabled={busyAction === 'revoke_all'}
+                            onClick={() => handleRevokeDevice(null)}
+                          >
+                            <IconLock size={14} />
+                            <span>{busyAction === 'revoke_all' ? 'Revoking...' : 'Revoke All'}</span>
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
       </section>
     </div>
   );

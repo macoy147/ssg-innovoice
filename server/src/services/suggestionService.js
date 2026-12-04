@@ -124,6 +124,20 @@ class SuggestionService {
       if (filters.status && filters.status !== 'all') {
         query.status = filters.status;
       }
+      if (filters.priority && filters.priority !== 'all') {
+        const priorities = String(filters.priority)
+          .split(',')
+          .map(p => p.trim().toLowerCase())
+          .filter(p => ['low', 'medium', 'high', 'urgent'].includes(p));
+        if (priorities.length === 1) {
+          query.priority = priorities[0];
+        } else if (priorities.length > 1) {
+          query.priority = { $in: priorities };
+        }
+      }
+      if (filters.unread === 'true' || filters.unread === true) {
+        query.isRead = { $ne: true };
+      }
       
       // Identity filter
       if (filters.identity === 'anonymous') {
@@ -296,6 +310,94 @@ class SuggestionService {
       return { suggestion, oldPriority };
     } catch (error) {
       logger.error('Error updating suggestion priority', { id, error: error.message });
+      throw error;
+    }
+  }
+
+  /**
+   * Add a private officer-only internal note to a suggestion (never shown to students)
+   */
+  async addInternalNote(id, content, adminInfo) {
+    try {
+      const suggestion = await Suggestion.findById(id);
+      if (!suggestion) {
+        return null;
+      }
+
+      const trimmed = String(content || '').trim();
+      if (!trimmed) {
+        const err = new Error('Note content cannot be empty');
+        err.statusCode = 400;
+        throw err;
+      }
+
+      const noteEntry = {
+        content: trimmed.slice(0, 2000),
+        authorName: adminInfo?.name || adminInfo?.label || 'SSG Officer',
+        authorRole: adminInfo?.role || null,
+        authorLabel: adminInfo?.label || 'SSG Officer',
+        authorEmail: adminInfo?.email ? adminInfo.email.toLowerCase().trim() : null,
+        authorPicture: adminInfo?.picture || null,
+        createdAt: new Date()
+      };
+
+      if (!Array.isArray(suggestion.internalNotes)) {
+        suggestion.internalNotes = [];
+      }
+      suggestion.internalNotes.push(noteEntry);
+      await suggestion.save();
+
+      logger.info('Internal officer note added', {
+        suggestionId: id,
+        authorRole: adminInfo?.role,
+        authorLabel: adminInfo?.label
+      });
+
+      return suggestion;
+    } catch (error) {
+      logger.error('Error adding internal note', { id, error: error.message });
+      throw error;
+    }
+  }
+
+  /**
+   * Delete an officer-only internal note (allowed for the note author or developer role)
+   */
+  async deleteInternalNote(id, noteId, adminInfo) {
+    try {
+      const suggestion = await Suggestion.findById(id);
+      if (!suggestion) {
+        return { notFound: true };
+      }
+
+      const note = suggestion.internalNotes?.id(noteId);
+      if (!note) {
+        return { noteNotFound: true };
+      }
+
+      const requesterEmail = (adminInfo?.email || '').toLowerCase().trim();
+      const noteEmail = (note.authorEmail || '').toLowerCase().trim();
+      const isAuthor =
+        (requesterEmail && noteEmail && requesterEmail === noteEmail) ||
+        (adminInfo?.role && note.authorRole && adminInfo.role === note.authorRole);
+      const isDeveloper = adminInfo?.role === 'developer';
+
+      if (!isAuthor && !isDeveloper) {
+        return { forbidden: true };
+      }
+
+      note.deleteOne();
+      await suggestion.save();
+
+      logger.info('Internal officer note deleted', {
+        suggestionId: id,
+        noteId,
+        deletedBy: adminInfo?.label
+      });
+
+      return { suggestion };
+    } catch (error) {
+      logger.error('Error deleting internal note', { id, noteId, error: error.message });
       throw error;
     }
   }
@@ -614,7 +716,8 @@ class SuggestionService {
         unreadCount,
         archivedCount,
         deletedCount,
-        grandTotal
+        grandTotal,
+        satisfactionCounts
       ] = await Promise.all([
         Suggestion.countDocuments(activeFilter),
         Suggestion.aggregate([
@@ -634,8 +737,17 @@ class SuggestionService {
         Suggestion.countDocuments({ ...activeFilter, isRead: { $ne: true } }),
         Suggestion.countDocuments({ isArchived: true, isDeleted: { $ne: true } }),
         Suggestion.countDocuments({ isDeleted: true }),
-        Suggestion.countDocuments({})
+        Suggestion.countDocuments({}),
+        Suggestion.aggregate([
+          { $match: { isDeleted: { $ne: true }, 'satisfaction.rating': { $in: ['helpful', 'not_helpful'] } } },
+          { $group: { _id: '$satisfaction.rating', count: { $sum: 1 } } }
+        ])
       ]);
+
+      const helpfulCount = satisfactionCounts.find(s => s._id === 'helpful')?.count || 0;
+      const notHelpfulCount = satisfactionCounts.find(s => s._id === 'not_helpful')?.count || 0;
+      const totalRated = helpfulCount + notHelpfulCount;
+      const satisfactionRate = totalRated > 0 ? Math.round((helpfulCount / totalRated) * 100) : null;
 
       return {
         total,
@@ -650,7 +762,13 @@ class SuggestionService {
         archivedCount,
         deletedCount,
         trashCount: deletedCount,
-        grandTotal
+        grandTotal,
+        satisfaction: {
+          helpfulCount,
+          notHelpfulCount,
+          totalRated,
+          rate: satisfactionRate
+        }
       };
     } catch (error) {
       logger.error('Error fetching statistics', { error: error.message });
@@ -680,6 +798,41 @@ class SuggestionService {
       };
     } catch (error) {
       logger.error('Error fetching archived suggestions', { error: error.message });
+      throw error;
+    }
+  }
+
+  /**
+   * Submit or update 1-click student satisfaction rating on a resolved suggestion
+   */
+  async submitSatisfaction(trackingCode, { rating, comment }) {
+    try {
+      const cleanCode = String(trackingCode || '').replace(/^#/, '').trim().toUpperCase();
+      const suggestion = await Suggestion.findOne({ trackingCode: cleanCode });
+
+      if (!suggestion || suggestion.isDeleted) {
+        return { notFound: true };
+      }
+
+      if (suggestion.status !== 'resolved') {
+        return { notResolved: true };
+      }
+
+      suggestion.satisfaction = {
+        rating,
+        comment: typeof comment === 'string' ? comment.trim().slice(0, 300) : (suggestion.satisfaction?.comment || ''),
+        ratedAt: new Date()
+      };
+
+      await suggestion.save();
+      logger.info('Student satisfaction recorded', {
+        trackingCode: cleanCode,
+        rating
+      });
+
+      return { suggestion };
+    } catch (error) {
+      logger.error('Error recording student satisfaction', { trackingCode, error: error.message });
       throw error;
     }
   }

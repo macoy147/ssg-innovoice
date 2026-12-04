@@ -2,33 +2,17 @@ import ActivityLog from '../models/ActivityLog.js';
 import StudentUser from '../models/StudentUser.js';
 import logger from '../utils/logger.js';
 
-// Default Whitelisted Google Admin Accounts (RBAC)
-// Recommended: override via ADMIN_EMAILS in server/.env
-const DEFAULT_GOOGLE_ADMIN_EMAILS = {
-  'montellano.marco.c@gmail.com': {
-    role: 'developer',
-    label: 'Developer',
-    color: '#6366f1'
-  },
-  'montellanomarco.it@gmail.com': {
-    role: 'executive',
-    label: 'SSG President',
-    color: '#8b5cf6'
-  },
-  'ctu.montellano.marco@gmail.com': {
-    role: 'executive',
-    label: 'Vice President',
-    color: '#ec4899'
-  }
-};
+// Whitelisted Google Admin Accounts are loaded exclusively from ADMIN_WHITELIST / ADMIN_EMAILS in server/.env
+// Format: email:role:label:hexColor,email2:role:label:hexColor
+let warnedMissingWhitelist = false;
 
 // Track online admins (in-memory store)
 const onlineAdmins = new Map();
 
 class AdminService {
   /**
-   * Check if a Google email address is an authorized admin
-   * Evaluates environment variable ADMIN_EMAILS / ADMIN_WHITELIST first
+   * Check if a Google email address is an authorized admin.
+   * Evaluates ADMIN_WHITELIST / ADMIN_EMAILS environment variable exclusively.
    * @param {string} email 
    * @returns {{ role: string, label: string, color: string } | null}
    */
@@ -36,37 +20,37 @@ class AdminService {
     if (!email) return null;
     const cleanEmail = email.toLowerCase().trim();
 
-    // 1. Check environment variable whitelist (format: email:role:label:color,email2:role:label:color)
     const envWhitelist = process.env.ADMIN_WHITELIST || process.env.ADMIN_EMAILS;
-    if (envWhitelist) {
-      const entries = envWhitelist.split(',');
-      for (const entry of entries) {
-        const parts = entry.split(':');
-        const e = parts[0]?.trim().toLowerCase();
-        if (e && e === cleanEmail) {
-          return {
-            role: parts[1]?.trim() || 'executive',
-            label: parts[2]?.trim() || 'SSG Officer',
-            color: parts[3]?.trim() || '#8b5cf6'
-          };
-        }
+    if (!envWhitelist) {
+      if (!warnedMissingWhitelist) {
+        warnedMissingWhitelist = true;
+        logger.warn('ADMIN_EMAILS / ADMIN_WHITELIST is not configured in server/.env — no admin accounts are authorized.');
       }
+      return null;
     }
 
-    // 2. Fallback to default institutional administration accounts
-    if (DEFAULT_GOOGLE_ADMIN_EMAILS[cleanEmail]) {
-      return DEFAULT_GOOGLE_ADMIN_EMAILS[cleanEmail];
+    const entries = envWhitelist.split(',');
+    for (const entry of entries) {
+      const parts = entry.split(':');
+      const e = parts[0]?.trim().toLowerCase();
+      if (e && e === cleanEmail) {
+        return {
+          role: parts[1]?.trim() || 'executive',
+          label: parts[2]?.trim() || 'SSG Officer',
+          color: parts[3]?.trim() || '#8b5cf6'
+        };
+      }
     }
 
     return null;
   }
 
   /**
-   * Return a dictionary of all recognized admin accounts combining env and defaults
+   * Return a dictionary of all recognized admin accounts from env configuration
    * @returns {Object.<string, { role: string, label: string, color: string }>}
    */
   getAllAdminDirectory() {
-    const directory = { ...DEFAULT_GOOGLE_ADMIN_EMAILS };
+    const directory = {};
     const envWhitelist = process.env.ADMIN_WHITELIST || process.env.ADMIN_EMAILS;
     if (envWhitelist) {
       const entries = envWhitelist.split(',');
@@ -195,7 +179,15 @@ class AdminService {
       }
 
       if (filters.action && filters.action !== 'all') {
-        query.action = filters.action;
+        const actionList = String(filters.action)
+          .split(',')
+          .map(a => a.trim())
+          .filter(Boolean);
+        if (actionList.length === 1) {
+          query.action = actionList[0];
+        } else if (actionList.length > 1) {
+          query.action = { $in: actionList };
+        }
       }
 
       if (filters.search) {
