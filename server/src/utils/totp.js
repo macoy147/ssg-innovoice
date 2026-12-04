@@ -4,11 +4,20 @@ const BASE32_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
 const EPHEMERAL_FALLBACK_KEY = crypto.randomBytes(32).toString('hex');
 
 function getCandidateEncryptionKeys() {
-  const rawMaterials = [
+  const rawInputs = [
     process.env.TWO_FACTOR_ENCRYPTION_KEY,
     process.env.JWT_SECRET,
     process.env.SESSION_SECRET
   ].filter(Boolean);
+
+  // Include both trimmed and raw forms so accidental leading/trailing spaces in host env UIs never break decryption
+  const rawMaterials = [];
+  for (const val of rawInputs) {
+    const str = String(val);
+    const trimmed = str.trim();
+    if (trimmed) rawMaterials.push(trimmed);
+    if (str !== trimmed) rawMaterials.push(str);
+  }
 
   if (rawMaterials.length === 0) {
     if (process.env.NODE_ENV === 'production') {
