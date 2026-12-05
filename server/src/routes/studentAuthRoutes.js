@@ -63,6 +63,9 @@ router.post('/google', async (req, res) => {
         name: student.name,
         picture: student.picture,
         savedReportsCount: student.savedReports?.length || 0,
+        lastSeenReportActivityAt: student.lastSeenReportActivityAt
+          ? new Date(student.lastSeenReportActivityAt).toISOString()
+          : null,
         isAdmin,
         adminRole: adminInfo?.role || null,
         adminLabel: adminInfo?.label || null,
@@ -133,6 +136,9 @@ router.get('/me', async (req, res) => {
         name: student.name,
         picture: student.picture,
         savedReportsCount: student.savedReports?.length || 0,
+        lastSeenReportActivityAt: student.lastSeenReportActivityAt
+          ? new Date(student.lastSeenReportActivityAt).toISOString()
+          : null,
         isAdmin,
         adminRole: adminInfo?.role || null,
         adminLabel: adminInfo?.label || null,
@@ -171,17 +177,44 @@ router.post('/logout', (req, res) => {
 router.get(['/reports', '/my-reports'], requireStudentAuth, async (req, res) => {
   try {
     const studentId = req.studentId || req.studentUser?._id;
-    const reports = await studentAuthService.getSavedReports(studentId);
+    const {
+      reports,
+      lastSeenReportActivityAt,
+      latestStatusUpdateAt,
+      hasUnseenStatusUpdates
+    } = await studentAuthService.getSavedReportsWithMeta(studentId);
 
     res.json({
       success: true,
-      data: reports
+      data: reports,
+      lastSeenReportActivityAt,
+      latestStatusUpdateAt,
+      hasUnseenStatusUpdates
     });
   } catch (err) {
     logger.error('Error fetching student saved reports', { error: err.message, studentId: req.studentId });
     res.status(500).json({
       success: false,
       message: 'Failed to fetch saved reports'
+    });
+  }
+});
+
+// POST /api/student/reports/mark-seen (or /my-reports/mark-seen) - Persist report status seen timestamp
+router.post(['/reports/mark-seen', '/my-reports/mark-seen'], requireStudentAuth, async (req, res) => {
+  try {
+    const studentId = req.studentId || req.studentUser?._id;
+    const lastSeenReportActivityAt = await studentAuthService.markReportsAsSeen(studentId);
+
+    res.json({
+      success: true,
+      lastSeenReportActivityAt
+    });
+  } catch (err) {
+    logger.error('Error marking student reports as seen', { error: err.message, studentId: req.studentId });
+    res.status(500).json({
+      success: false,
+      message: 'Failed to update seen status'
     });
   }
 });

@@ -1,17 +1,55 @@
-import React, { createContext, useContext, useState, useEffect, useCallback, useMemo } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import axios from 'axios';
 import API_URL from '../config/api';
 
 const StudentAuthContext = createContext(null);
 const TOKEN_STORAGE_KEY = 'innovoice_student_jwt_token';
 const USER_STORAGE_KEY = 'innovoice_student_profile';
-const SEEN_REPORTS_KEY_PREFIX = 'innovoice_seen_reports_sig_';
 
-const buildReportsSignature = (reports = []) =>
-  reports
-    .map((r) => `${r.trackingCode || ''}:${r.status || ''}:${r.updatedAt || ''}`)
-    .sort()
-    .join('|');
+const parseTimeMs = (value) => {
+  if (!value) return 0;
+  const ms = new Date(value).getTime();
+  return Number.isNaN(ms) ? 0 : ms;
+};
+
+const getReportAdminStatusUpdatedMs = (report) => {
+  if (!report) return 0;
+
+  if (report.lastStatusUpdatedAt) {
+    return parseTimeMs(report.lastStatusUpdatedAt);
+  }
+
+  let latestMs = 0;
+
+  if (Array.isArray(report.statusHistory)) {
+    for (const entry of report.statusHistory) {
+      if (!entry) continue;
+      if (entry.status === 'submitted' && !entry.changedBy) continue;
+      const ms = parseTimeMs(entry.changedAt);
+      if (ms > latestMs) latestMs = ms;
+    }
+  }
+
+  if (report.isDismissed && report.dismissedAt) {
+    const dismissedMs = parseTimeMs(report.dismissedAt);
+    if (dismissedMs > latestMs) latestMs = dismissedMs;
+  }
+
+  if (latestMs === 0 && report.status && report.status !== 'submitted') {
+    latestMs = parseTimeMs(report.updatedAt || report.createdAt);
+  }
+
+  return latestMs;
+};
+
+const getLatestAdminStatusUpdateMs = (reports = []) => {
+  let latestMs = 0;
+  for (const r of reports) {
+    const ms = getReportAdminStatusUpdatedMs(r);
+    if (ms > latestMs) latestMs = ms;
+  }
+  return latestMs;
+};
 
 export const StudentAuthProvider = ({ children }) => {
   // Initialize student from localStorage so state persists immediately across refreshes
@@ -28,69 +66,117 @@ export const StudentAuthProvider = ({ children }) => {
   const [savedReports, setSavedReports] = useState([]);
   const [isReportsLoading, setIsReportsLoading] = useState(false);
   const [isMyReportsOpen, setIsMyReportsOpen] = useState(false);
-
-  const studentSeenKey = useMemo(() => {
-    const id = student?.email || student?._id;
-    return id ? `${SEEN_REPORTS_KEY_PREFIX}${String(id).toLowerCase()}` : null;
-  }, [student?.email, student?._id]);
-
-  const [seenReportsSignature, setSeenReportsSignature] = useState('');
-
-  // Load persisted "seen" signature when student changes
-  useEffect(() => {
-    if (!studentSeenKey) {
-      setSeenReportsSignature('');
-      return;
-    }
+  const [lastSeenReportActivityAt, setLastSeenReportActivityAt] = useState(() => {
     try {
-      setSeenReportsSignature(localStorage.getItem(studentSeenKey) || '');
+      const cached = localStorage.getItem(USER_STORAGE_KEY);
+      const parsed = cached ? JSON.parse(cached) : null;
+      return parsed?.lastSeenReportActivityAt || null;
     } catch {
-      setSeenReportsSignature('');
+      return null;
     }
-  }, [studentSeenKey]);
+  });
+  const activeStudentKeyRef = useRef(null);
+  const lastVisibilityFetchRef = useRef(0);
 
-  const currentReportsSignature = useMemo(
-    () => buildReportsSignature(savedReports),
-    [savedReports]
-  );
-
-  const markReportsAsSeen = useCallback(
-    (sigOverride) => {
-      if (!studentSeenKey) return;
-      const sigToStore = typeof sigOverride === 'string' ? sigOverride : currentReportsSignature;
-      setSeenReportsSignature(sigToStore);
-      try {
-        localStorage.setItem(studentSeenKey, sigToStore);
-      } catch {
-        // ignore storage errors
-      }
-    },
-    [studentSeenKey, currentReportsSignature]
-  );
-
-  // Automatically mark reports as seen whenever the user views My Saved Reports
-  useEffect(() => {
-    if (isMyReportsOpen && studentSeenKey) {
-      markReportsAsSeen(currentReportsSignature);
-    }
-  }, [isMyReportsOpen, studentSeenKey, currentReportsSignature, markReportsAsSeen]);
-
-  const hasUnseenReportActivity = Boolean(
-    student &&
-      savedReports.length > 0 &&
-      currentReportsSignature &&
-      currentReportsSignature !== seenReportsSignature
-  );
+  const studentIdentityKey = useMemo(() => {
+    const id = student?.email || student?.id || student?._id;
+    return id ? String(id).toLowerCase() : null;
+  }, [student?.email, student?.id, student?._id]);
 
   // Helper to retrieve auth header
-  const getAuthHeaders = () => {
+  const getAuthHeaders = useCallback(() => {
     try {
       const token = localStorage.getItem(TOKEN_STORAGE_KEY);
       return token ? { Authorization: `Bearer ${token}` } : {};
     } catch {
       return {};
     }
-  };
+  }, []);
+
+  // Sync persisted seen timestamp whenever the active student changes
+  useEffect(() => {
+    if (activeStudentKeyRef.current !== studentIdentityKey) {
+      activeStudentKeyRef.current = studentIdentityKey;
+      setLastSeenReportActivityAt(student?.lastSeenReportActivityAt || null);
+      return;
+    }
+
+    if (student?.lastSeenReportActivityAt) {
+      const incomingMs = parseTimeMs(student.lastSeenReportActivityAt);
+      setLastSeenReportActivityAt((prev) => {
+        const prevMs = parseTimeMs(prev);
+        return incomingMs > prevMs ? student.lastSeenReportActivityAt : prev;
+      });
+    }
+  }, [studentIdentityKey, student?.lastSeenReportActivityAt]);
+
+  const latestStatusUpdateMs = useMemo(
+    () => getLatestAdminStatusUpdateMs(savedReports),
+    [savedReports]
+  );
+
+  const lastSeenMs = useMemo(
+    () => parseTimeMs(lastSeenReportActivityAt),
+    [lastSeenReportActivityAt]
+  );
+
+  const hasUnseenReportActivity = Boolean(
+    student &&
+      latestStatusUpdateMs > 0 &&
+      latestStatusUpdateMs > lastSeenMs
+  );
+
+  const markReportsAsSeen = useCallback(async () => {
+    if (!studentIdentityKey) return;
+
+    const optimisticIso = latestStatusUpdateMs > 0
+      ? new Date(latestStatusUpdateMs).toISOString()
+      : new Date().toISOString();
+
+    // Optimistically clear the badge immediately without waiting on network
+    setLastSeenReportActivityAt((prev) => {
+      const prevMs = parseTimeMs(prev);
+      return parseTimeMs(optimisticIso) > prevMs ? optimisticIso : prev;
+    });
+
+    try {
+      const res = await axios.post(
+        `${API_URL}/api/student/reports/mark-seen`,
+        {},
+        {
+          headers: getAuthHeaders(),
+          withCredentials: true
+        }
+      );
+
+      if (res.data?.success && res.data.lastSeenReportActivityAt) {
+        const serverIso = res.data.lastSeenReportActivityAt;
+        setLastSeenReportActivityAt((prev) => {
+          const prevMs = parseTimeMs(prev);
+          return parseTimeMs(serverIso) >= prevMs ? serverIso : prev;
+        });
+        setStudent((prev) => {
+          if (!prev) return prev;
+          const updated = { ...prev, lastSeenReportActivityAt: serverIso };
+          try {
+            localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(updated));
+          } catch {
+            // ignore storage errors
+          }
+          return updated;
+        });
+      }
+    } catch (err) {
+      console.error('Failed to persist seen report status', err);
+    }
+  }, [studentIdentityKey, latestStatusUpdateMs, getAuthHeaders]);
+
+  // Persist seen state whenever the student views My Saved Reports with unseen admin updates
+  useEffect(() => {
+    if (isMyReportsOpen && studentIdentityKey && latestStatusUpdateMs > lastSeenMs) {
+      markReportsAsSeen();
+    }
+  }, [isMyReportsOpen, studentIdentityKey, latestStatusUpdateMs, lastSeenMs, markReportsAsSeen]);
 
   // Check auth session on mount or refresh
   const checkAuthStatus = useCallback(async () => {
@@ -109,6 +195,7 @@ export const StudentAuthProvider = ({ children }) => {
       } else if (res.data?.success && res.data.student === null) {
         // Token was invalid or revoked on server
         setStudent(null);
+        setLastSeenReportActivityAt(null);
         try {
           localStorage.removeItem(USER_STORAGE_KEY);
           localStorage.removeItem(TOKEN_STORAGE_KEY);
@@ -128,7 +215,7 @@ export const StudentAuthProvider = ({ children }) => {
   // Fetch reports when student is authenticated
   const fetchMyReports = useCallback(async () => {
     const token = localStorage.getItem(TOKEN_STORAGE_KEY);
-    if (!student && !token) {
+    if (!studentIdentityKey && !token) {
       setSavedReports([]);
       return [];
     }
@@ -141,6 +228,14 @@ export const StudentAuthProvider = ({ children }) => {
       });
       if (res.data?.success) {
         setSavedReports(res.data.data || []);
+        if (res.data.lastSeenReportActivityAt !== undefined) {
+          const serverSeenIso = res.data.lastSeenReportActivityAt;
+          setLastSeenReportActivityAt((prev) => {
+            const prevMs = parseTimeMs(prev);
+            const serverMs = parseTimeMs(serverSeenIso);
+            return serverMs > prevMs ? serverSeenIso : prev;
+          });
+        }
         return res.data.data;
       }
       return [];
@@ -150,14 +245,30 @@ export const StudentAuthProvider = ({ children }) => {
     } finally {
       setIsReportsLoading(false);
     }
-  }, [student]);
+  }, [studentIdentityKey, getAuthHeaders]);
 
   useEffect(() => {
-    if (student) {
+    if (studentIdentityKey) {
       fetchMyReports();
     } else {
       setSavedReports([]);
     }
+  }, [studentIdentityKey, fetchMyReports]);
+
+  // Refresh reports when student returns to the tab (throttled to 30s) so new admin status updates appear
+  useEffect(() => {
+    if (!studentIdentityKey) return undefined;
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState !== 'visible') return;
+      const now = Date.now();
+      if (now - lastVisibilityFetchRef.current < 30000) return;
+      lastVisibilityFetchRef.current = now;
+      fetchMyReports();
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => document.removeEventListener('visibilitychange', handleVisibilityChange);
   }, [student, fetchMyReports]);
 
   // Login with Google ID token (credential string) or OAuth access token ({ accessToken })
@@ -210,6 +321,7 @@ export const StudentAuthProvider = ({ children }) => {
       } catch (e) {}
       setStudent(null);
       setSavedReports([]);
+      setLastSeenReportActivityAt(null);
       setIsMyReportsOpen(false);
     }
   };

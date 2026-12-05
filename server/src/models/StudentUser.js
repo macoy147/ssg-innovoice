@@ -43,6 +43,10 @@ const studentUserSchema = new mongoose.Schema({
     trim: true
   },
   savedReports: [savedReportSchema],
+  lastSeenReportActivityAt: {
+    type: Date,
+    default: null
+  },
   lastLogin: {
     type: Date,
     default: Date.now

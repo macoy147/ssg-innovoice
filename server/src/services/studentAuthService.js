@@ -203,6 +203,48 @@ class StudentAuthService {
   }
 
   /**
+   * Compute the latest admin status-update timestamp for a suggestion.
+   * Returns null when the report is still in its initial submitted state with no admin status action.
+   */
+  getAdminStatusUpdatedAt(suggestion) {
+    if (!suggestion) return null;
+
+    let latestMs = null;
+
+    // 1. Admin status transitions recorded in statusHistory
+    if (Array.isArray(suggestion.statusHistory)) {
+      for (const entry of suggestion.statusHistory) {
+        if (!entry) continue;
+        // Ignore any synthetic initial "submitted" entry without an admin actor
+        if (entry.status === 'submitted' && !entry.changedBy) continue;
+        const ts = entry.changedAt ? new Date(entry.changedAt).getTime() : NaN;
+        if (!Number.isNaN(ts) && (latestMs === null || ts > latestMs)) {
+          latestMs = ts;
+        }
+      }
+    }
+
+    // 2. Administrative dismissal (soft delete)
+    if (suggestion.isDeleted && suggestion.deletedAt) {
+      const deletedMs = new Date(suggestion.deletedAt).getTime();
+      if (!Number.isNaN(deletedMs) && (latestMs === null || deletedMs > latestMs)) {
+        latestMs = deletedMs;
+      }
+    }
+
+    // 3. Legacy fallback if status changed without a statusHistory timestamp
+    if (latestMs === null && suggestion.status && suggestion.status !== 'submitted') {
+      const fallbackDate = suggestion.updatedAt || suggestion.createdAt;
+      const fallbackMs = fallbackDate ? new Date(fallbackDate).getTime() : NaN;
+      if (!Number.isNaN(fallbackMs)) {
+        latestMs = fallbackMs;
+      }
+    }
+
+    return latestMs !== null ? new Date(latestMs) : null;
+  }
+
+  /**
    * Get all saved reports for a student with live status updates
    */
   async getSavedReports(studentId) {
@@ -241,6 +283,8 @@ class StudentAuthService {
           ? s.statusHistory?.slice().reverse().find(h => h.status === 'rejected')?.notes
           : null;
 
+        const lastStatusUpdatedAt = this.getAdminStatusUpdatedAt(s);
+
         return {
           _id: s._id,
           id: s._id,
@@ -260,6 +304,7 @@ class StudentAuthService {
           note: bookmark?.note || (String(s.userId) === String(student._id) ? 'Submitted by me' : ''),
           createdAt: s.createdAt,
           updatedAt: s.updatedAt,
+          lastStatusUpdatedAt: lastStatusUpdatedAt ? lastStatusUpdatedAt.toISOString() : null,
           statusHistory: s.statusHistory || [],
           satisfaction: s.satisfaction?.rating
             ? {
@@ -281,6 +326,66 @@ class StudentAuthService {
    */
   async getMyReports(studentId) {
     return this.getSavedReports(studentId);
+  }
+
+  /**
+   * Get student's saved reports along with persisted seen-activity metadata
+   */
+  async getSavedReportsWithMeta(studentId) {
+    const reports = await this.getSavedReports(studentId);
+    const student = studentId
+      ? await StudentUser.findById(studentId).select('lastSeenReportActivityAt').lean()
+      : null;
+
+    const lastSeenAt = student?.lastSeenReportActivityAt
+      ? new Date(student.lastSeenReportActivityAt)
+      : null;
+    const lastSeenMs = lastSeenAt && !Number.isNaN(lastSeenAt.getTime()) ? lastSeenAt.getTime() : 0;
+
+    let latestStatusUpdateMs = 0;
+    for (const r of reports) {
+      if (!r.lastStatusUpdatedAt) continue;
+      const ms = new Date(r.lastStatusUpdatedAt).getTime();
+      if (!Number.isNaN(ms) && ms > latestStatusUpdateMs) {
+        latestStatusUpdateMs = ms;
+      }
+    }
+
+    const hasUnseenStatusUpdates = latestStatusUpdateMs > 0 && latestStatusUpdateMs > lastSeenMs;
+
+    return {
+      reports,
+      lastSeenReportActivityAt: lastSeenAt ? lastSeenAt.toISOString() : null,
+      latestStatusUpdateAt: latestStatusUpdateMs > 0 ? new Date(latestStatusUpdateMs).toISOString() : null,
+      hasUnseenStatusUpdates
+    };
+  }
+
+  /**
+   * Persist that the student has viewed all current report status updates
+   */
+  async markReportsAsSeen(studentId) {
+    if (!studentId) return null;
+
+    const reports = await this.getSavedReports(studentId);
+    let latestStatusUpdateMs = 0;
+    for (const r of reports) {
+      if (!r.lastStatusUpdatedAt) continue;
+      const ms = new Date(r.lastStatusUpdatedAt).getTime();
+      if (!Number.isNaN(ms) && ms > latestStatusUpdateMs) {
+        latestStatusUpdateMs = ms;
+      }
+    }
+
+    const seenAt = new Date(Math.max(Date.now(), latestStatusUpdateMs));
+
+    await StudentUser.findByIdAndUpdate(
+      studentId,
+      { $set: { lastSeenReportActivityAt: seenAt } },
+      { new: true }
+    );
+
+    return seenAt.toISOString();
   }
 
   /**
