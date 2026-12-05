@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
+import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import { 
   IconSearch, 
@@ -189,13 +190,25 @@ const TrackSuggestion = ({
     }
   };
 
-  const handleClose = () => {
+  const handleClose = useCallback(() => {
     setTrackingCode('');
     setError('');
     setSuggestion(null);
     setLinkCopied(false);
     onClose();
-  };
+  }, [onClose]);
+
+  // Close modal on Escape key
+  useEffect(() => {
+    if (isPageMode || !isOpen) return undefined;
+    const handleKeyDown = (e) => {
+      if (e.key === 'Escape') {
+        handleClose();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isPageMode, isOpen, handleClose]);
 
   const formatDate = (dateString) => {
     return new Date(dateString).toLocaleDateString('en-US', {
@@ -546,7 +559,7 @@ const TrackSuggestion = ({
     return cardContent;
   }
 
-  return (
+  const modalMarkup = (
     <AnimatePresence>
       {isOpen && (
         <motion.div
@@ -562,6 +575,12 @@ const TrackSuggestion = ({
       )}
     </AnimatePresence>
   );
+
+  if (typeof document === 'undefined') {
+    return modalMarkup;
+  }
+
+  return createPortal(modalMarkup, document.body);
 };
 
 export default TrackSuggestion;

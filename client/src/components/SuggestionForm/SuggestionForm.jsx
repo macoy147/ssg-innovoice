@@ -1494,33 +1494,30 @@ const SuggestionForm = () => {
           <p className="footer-org">Supreme Student Government · Cebu Technological University – Daanbantayan Campus</p>
           <p className="footer-resolution">SSG Feedback &amp; Suggestions Committee</p>
         </footer>
-
-        {/* My Reports Modal */}
-        <MyReportsModal
-          isOpen={isMyReportsOpen}
-          onClose={() => setIsMyReportsOpen(false)}
-        />
-
-        {/* Track Code Modal */}
-        <TrackSuggestion
-          isOpen={isTrackModalOpen}
-          onClose={() => setIsTrackModalOpen(false)}
-        />
-
-        {/* QR Code Share Modal */}
-        <QRCodeModal
-          isOpen={isQRModalOpen}
-          onClose={() => setIsQRModalOpen(false)}
-        />
-
-        {/* First-Time & On-Demand Interactive Spotlight Guide */}
-        <OnboardingTour
-          isOpen={isGuideModalOpen}
-          onClose={() => setIsGuideModalOpen(false)}
-          isLoggedIn={Boolean(student)}
-          currentFormStep={step}
-        />
       </div>
+
+      {/* Modals rendered outside .suggestion-form-container so layout rules never override fixed overlays */}
+      <MyReportsModal
+        isOpen={isMyReportsOpen}
+        onClose={() => setIsMyReportsOpen(false)}
+      />
+
+      <TrackSuggestion
+        isOpen={isTrackModalOpen}
+        onClose={() => setIsTrackModalOpen(false)}
+      />
+
+      <QRCodeModal
+        isOpen={isQRModalOpen}
+        onClose={() => setIsQRModalOpen(false)}
+      />
+
+      <OnboardingTour
+        isOpen={isGuideModalOpen}
+        onClose={() => setIsGuideModalOpen(false)}
+        isLoggedIn={Boolean(student)}
+        currentFormStep={step}
+      />
     </div>
   );
 };
