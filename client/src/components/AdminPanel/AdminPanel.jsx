@@ -1606,15 +1606,26 @@ function AdminPanel() {
   const getStatusInfo = (status) => STATUS_OPTIONS.find(s => s.value === status) || STATUS_OPTIONS[0];
   const getPriorityInfo = (priority) => PRIORITY_OPTIONS.find(p => p.value === priority) || PRIORITY_OPTIONS[1];
 
-  // Helper to get admin color by role (Institutional University/Government Palette)
-  const getAdminColor = (role) => {
+  // Helper to get admin color by role (honors env-configured hex color, falls back to deterministic institutional palette)
+  const getAdminColor = (role, explicitColor) => {
+    if (explicitColor && /^#[0-9a-fA-F]{3,8}$/.test(String(explicitColor).trim())) {
+      return String(explicitColor).trim();
+    }
     const colors = {
       'executive': '#9F1239',         // Burgundy (Institutional Primary)
       'developer': '#374151',         // Dark Slate
       'press_secretary': '#475569',   // Medium Slate
       'network_secretary': '#64748B'  // Neutral Slate
     };
-    return colors[role] || '#475569';
+    if (colors[role]) return colors[role];
+
+    const fallbackPalette = ['#0F766E', '#1D4ED8', '#6D28D9', '#B45309', '#4338CA', '#0369A1'];
+    const key = String(role || '');
+    let hash = 0;
+    for (let i = 0; i < key.length; i += 1) {
+      hash = (hash * 31 + key.charCodeAt(i)) >>> 0;
+    }
+    return fallbackPalette[hash % fallbackPalette.length] || '#475569';
   };
 
   // Helper to format action names

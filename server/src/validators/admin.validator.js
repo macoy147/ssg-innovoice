@@ -1,4 +1,5 @@
 import { body, query } from 'express-validator';
+import { ADMIN_ROLE_SLUG_REGEX } from '../services/adminService.js';
 
 export const adminVerifyValidator = [
   body('password')
@@ -20,7 +21,9 @@ export const activityLogQueryValidator = [
     .withMessage('Limit must be between 1 and 200'),
   query('adminRole')
     .optional()
-    .isIn(['executive', 'press_secretary', 'network_secretary', 'developer', 'all'])
+    .trim()
+    .toLowerCase()
+    .custom((value) => value === 'all' || ADMIN_ROLE_SLUG_REGEX.test(value))
     .withMessage('Invalid admin role'),
   query('action')
     .optional()

@@ -5,7 +5,9 @@ const activityLogSchema = new mongoose.Schema({
   adminRole: {
     type: String,
     required: true,
-    enum: ['executive', 'press_secretary', 'network_secretary', 'developer']
+    trim: true,
+    lowercase: true,
+    match: [/^[a-z0-9_]{2,40}$/, 'Invalid admin role slug format']
   },
   adminLabel: {
     type: String,

@@ -6,6 +6,21 @@ import logger from '../utils/logger.js';
 // Format: email:role:label:hexColor,email2:role:label:hexColor
 let warnedMissingWhitelist = false;
 
+export const ADMIN_ROLE_SLUG_REGEX = /^[a-z0-9_]{2,40}$/;
+const FALLBACK_ADMIN_ROLES = ['executive', 'press_secretary', 'network_secretary', 'developer'];
+
+export const normalizeRoleSlug = (rawRole) => {
+  const cleaned = String(rawRole || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[\s-]+/g, '_')
+    .replace(/[^a-z0-9_]/g, '')
+    .replace(/_+/g, '_')
+    .replace(/^_|_$/g, '');
+
+  return ADMIN_ROLE_SLUG_REGEX.test(cleaned) ? cleaned : 'executive';
+};
+
 // Track online admins (in-memory store)
 const onlineAdmins = new Map();
 
@@ -35,7 +50,7 @@ class AdminService {
       const e = parts[0]?.trim().toLowerCase();
       if (e && e === cleanEmail) {
         return {
-          role: parts[1]?.trim() || 'executive',
+          role: normalizeRoleSlug(parts[1]),
           label: parts[2]?.trim() || 'SSG Officer',
           color: parts[3]?.trim() || '#8b5cf6'
         };
@@ -59,7 +74,7 @@ class AdminService {
         const e = parts[0]?.trim().toLowerCase();
         if (e) {
           directory[e] = {
-            role: parts[1]?.trim() || 'executive',
+            role: normalizeRoleSlug(parts[1]),
             label: parts[2]?.trim() || 'SSG Officer',
             color: parts[3]?.trim() || '#8b5cf6'
           };
@@ -67,6 +82,20 @@ class AdminService {
       }
     }
     return directory;
+  }
+
+  /**
+   * Dynamically derive the active role allowlist from ADMIN_WHITELIST / ADMIN_EMAILS.
+   * Keeps privilege checks (e.g. 'developer') hard-coded in middleware while allowing
+   * any configured SSG officer role slug to be logged and filtered safely.
+   * @returns {string[]}
+   */
+  getValidRoles() {
+    const directory = this.getAllAdminDirectory();
+    const configuredRoles = Array.from(
+      new Set(Object.values(directory).map((info) => info.role).filter(Boolean))
+    );
+    return configuredRoles.length > 0 ? configuredRoles : [...FALLBACK_ADMIN_ROLES];
   }
 
   setAdminOnline(adminInfo) {
@@ -116,7 +145,7 @@ class AdminService {
   async logActivity(req, action, { suggestionId = null, suggestionTitle = null, suggestionTrackingCode = null, details = {}, extra = null } = {}) {
     try {
       const mergedDetails = { ...(details || {}), ...(extra || {}) };
-      const adminRole = req.adminInfo?.role || 'executive';
+      const adminRole = normalizeRoleSlug(req.adminInfo?.role);
       const adminLabel = req.adminInfo?.label || 'SSG Officer';
       let adminName = req.adminInfo?.name || req.studentUser?.name || null;
       let adminEmail = req.adminInfo?.email || req.studentUser?.email || null;
@@ -246,21 +275,27 @@ class AdminService {
       const logs = rawLogs.map(log => {
         let pic = log.adminPicture;
         let name = log.adminName;
+        let color = null;
         const email = (log.adminEmail || '').toLowerCase().trim();
+
+        if (email && adminDirectory[email]?.color) {
+          color = adminDirectory[email].color;
+        }
 
         if (!pic && email && userMap.has(email)) {
           pic = userMap.get(email).picture;
           if (!name) name = userMap.get(email).name;
         }
 
-        if (!pic) {
+        if (!pic || !color) {
           for (const [gEmail, gInfo] of Object.entries(adminDirectory)) {
             if (email === gEmail || gInfo.role === log.adminRole || gInfo.label === log.adminLabel) {
-              if (userMap.has(gEmail)) {
+              if (!color && gInfo.color) color = gInfo.color;
+              if (!pic && userMap.has(gEmail)) {
                 pic = userMap.get(gEmail).picture;
                 if (!name) name = userMap.get(gEmail).name;
-                break;
               }
+              if (pic && color) break;
             }
           }
         }
@@ -268,7 +303,8 @@ class AdminService {
         return {
           ...log,
           adminPicture: pic || log.adminPicture,
-          adminName: name || log.adminName
+          adminName: name || log.adminName,
+          adminColor: color
         };
       });
 
@@ -312,9 +348,18 @@ class AdminService {
         ])
       ]);
 
+      const adminDirectory = this.getAllAdminDirectory();
+      const roleColorMap = new Map();
+      Object.values(adminDirectory).forEach((info) => {
+        if (info.role && info.color && !roleColorMap.has(info.role)) {
+          roleColorMap.set(info.role, info.color);
+        }
+      });
+
       const byAdmin = roleStats.map(r => ({
         _id: r._id,
         label: r.label || r._id,
+        color: roleColorMap.get(r._id) || null,
         count: r.count
       }));
 
@@ -334,11 +379,11 @@ class AdminService {
   }
 
   /**
-   * Count deprecated logs for cleanup
+   * Count deprecated logs for cleanup (roles no longer present in ADMIN_EMAILS)
    */
   async getDeprecatedLogsCount() {
     try {
-      const validRoles = ['executive', 'press_secretary', 'network_secretary', 'developer'];
+      const validRoles = this.getValidRoles();
       const [count, deprecatedRoles] = await Promise.all([
         ActivityLog.countDocuments({
           adminRole: { $nin: validRoles }
@@ -355,11 +400,11 @@ class AdminService {
   }
 
   /**
-   * Cleanup deprecated role logs
+   * Cleanup deprecated role logs (roles no longer present in ADMIN_EMAILS)
    */
   async cleanupDeprecatedLogs() {
     try {
-      const validRoles = ['executive', 'press_secretary', 'network_secretary', 'developer'];
+      const validRoles = this.getValidRoles();
       const result = await ActivityLog.deleteMany({
         adminRole: { $nin: validRoles }
       });

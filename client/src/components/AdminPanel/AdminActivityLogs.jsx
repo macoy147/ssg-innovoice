@@ -459,7 +459,7 @@ const AdminActivityLogs = ({
               </button>
               {officerShares.map((admin) => {
                 const isSelected = activityFilters.adminRole === admin._id;
-                const dotColor = getAdminColor(admin._id);
+                const dotColor = getAdminColor(admin._id, admin.color);
                 return (
                   <button
                     key={admin._id}
@@ -501,7 +501,7 @@ const AdminActivityLogs = ({
                     <div
                       key={admin._id}
                       className="share-segment"
-                      style={{ width: `${pct}%`, background: getAdminColor(admin._id) }}
+                      style={{ width: `${pct}%`, background: getAdminColor(admin._id, admin.color) }}
                       title={`${admin.label || admin._id}: ${admin.count} (${Math.round(pct)}%)`}
                     />
                   );
@@ -512,7 +512,7 @@ const AdminActivityLogs = ({
                   const pct = totalLogs > 0 ? Math.round((admin.count / totalLogs) * 100) : 0;
                   return (
                     <span key={admin._id} className="share-legend-item">
-                      <span className="legend-dot" style={{ background: getAdminColor(admin._id) }} />
+                      <span className="legend-dot" style={{ background: getAdminColor(admin._id, admin.color) }} />
                       <span className="legend-name">{admin.label || admin._id}</span>
                       <span className="legend-pct">{pct}%</span>
                     </span>
@@ -555,13 +555,13 @@ const AdminActivityLogs = ({
 
                 <div className="audit-day-card">
                   {group.items.map((log, idx) => {
-                    const adminColor = getAdminColor(log.adminRole);
+                    const adminColor = getAdminColor(log.adminRole, log.adminColor);
                     const actionMeta = getAuditActionMeta(log.action, formatAction);
                     const relativeTime = formatRelativeTime(log.createdAt);
                     const exactDate = formatDate(log.createdAt);
                     const avatarUrl = getLogAdminAvatar(log);
                     const adminName = getLogAdminName(log);
-                    const roleLabel = log.adminLabel || log.adminRole?.replace('_', ' ');
+                    const roleLabel = log.adminLabel || log.adminRole?.replace(/_/g, ' ');
 
                     return (
                       <div
@@ -665,13 +665,13 @@ const AdminActivityLogs = ({
                 </thead>
                 <tbody>
                   {activityLogs.map((log, idx) => {
-                    const adminColor = getAdminColor(log.adminRole);
+                    const adminColor = getAdminColor(log.adminRole, log.adminColor);
                     const actionMeta = getAuditActionMeta(log.action, formatAction);
                     const relativeTime = formatRelativeTime(log.createdAt);
                     const exactDate = formatDate(log.createdAt);
                     const avatarUrl = getLogAdminAvatar(log);
                     const adminName = getLogAdminName(log);
-                    const roleLabel = log.adminLabel || log.adminRole?.replace('_', ' ');
+                    const roleLabel = log.adminLabel || log.adminRole?.replace(/_/g, ' ');
 
                     return (
                       <tr
