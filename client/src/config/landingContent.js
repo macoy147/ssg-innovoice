@@ -216,3 +216,22 @@ export const PRIVACY_MODES = {
     ]
   }
 };
+
+export const SSG_CREED = {
+  eyebrow: 'Supreme Student Government · Official Creed',
+  motto: {
+    subtitle: 'Latin Maxim',
+    latinWords: ['Ducere', 'non', 'ducor'],
+    latinFull: 'Ducere non ducor',
+    translation: 'To Lead Not To Be Led'
+  },
+  tagline: {
+    subtitle: 'Our Mandate',
+    lines: [
+      { words: ['For', 'the', 'Students,'], accentWords: [] },
+      { words: ['By', 'the', 'Students,'], accentWords: [] },
+      { words: ['Always', 'for', 'the', 'Students.'], accentWords: ['Always', 'Students.'] }
+    ],
+    full: 'For the Students, By the Students, Always for the Students.'
+  }
+};

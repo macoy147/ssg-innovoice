@@ -34,6 +34,7 @@ import {
   IconPhone
 } from '@tabler/icons-react';
 import InteractiveBackdrop from '../InteractiveBackdrop/InteractiveBackdrop';
+import SSGCreedSection from './SSGCreedSection';
 import {
   LANDING_MEDIA,
   HERO_TRACKING_PREVIEW,
@@ -41,7 +42,8 @@ import {
   LIFECYCLE_STEPS,
   SSG_GALLERY,
   SSG_CONTACTS,
-  PRIVACY_MODES
+  PRIVACY_MODES,
+  SSG_CREED
 } from '../../config/landingContent';
 import './LandingPage.scss';
 
@@ -475,6 +477,11 @@ const LandingPage = () => {
             </motion.div>
           </div>
         </section>
+
+        {/* =======================================================
+            EDITORIAL INTERLUDE: SSG Motto & Tagline Scroll Reveal
+        ======================================================= */}
+        <SSGCreedSection />
 
         {/* =======================================================
             SECTION 2: Interactive SSG Committees Showcase
@@ -1020,7 +1027,7 @@ const LandingPage = () => {
               <img src="/ssg-logo.png" alt="SSG Logo" className="footer-emblem ssg" />
               <div>
                 <strong>SSG InnoVoice</strong>
-                <span>Supreme Student Government · CTU Daanbantayan</span>
+                <span>Speak Ideas. Spark Change.</span>
               </div>
             </div>
             <p className="footer-desc">
@@ -1028,6 +1035,12 @@ const LandingPage = () => {
               of CTU Daanbantayan Campus. Authored by Hon. Marco C. Montellano and co-authored
               by Hon. Leslie Jane Dela Peña.
             </p>
+            <blockquote className="footer-creed-quote">
+              <p className="footer-motto">
+                <em>{SSG_CREED.motto.latinFull}</em> — {SSG_CREED.motto.translation}
+              </p>
+              <p className="footer-tagline">{SSG_CREED.tagline.full}</p>
+            </blockquote>
           </div>
 
           <div className="footer-links-col">

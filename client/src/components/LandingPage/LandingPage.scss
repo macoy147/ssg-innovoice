@@ -494,8 +494,8 @@ $font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
 // HERO SECTION
 // ============================================================================
 .landing-hero {
+  position: relative;
   padding: 2.75rem 0 4.5rem;
-  border-bottom: 1px solid $ink-border;
 
   @media (max-width: 960px) {
     padding: 2.25rem 0 3.5rem;
@@ -910,6 +910,343 @@ $font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
 
     .note-copy {
       flex: 1;
+    }
+  }
+}
+
+// ============================================================================
+// EDITORIAL INTERLUDE: SSG Motto & Tagline Scroll Choreography
+// ============================================================================
+.section-creed-stage {
+  position: relative;
+  height: 260vh;
+  border-bottom: 1px solid $ink-border;
+  background: transparent;
+
+  @media (max-width: 768px) {
+    height: 220vh;
+  }
+}
+
+.creed-sticky-frame {
+  position: sticky;
+  top: 0;
+  height: 100vh;
+  height: 100svh;
+  width: 100%;
+  overflow: hidden;
+  padding: 64px 0 2rem;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  box-sizing: border-box;
+
+  @media (max-width: 640px) {
+    padding: 58px 0 1.4rem;
+  }
+}
+
+.creed-bg-glow {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: min(760px, 92vw);
+  height: min(460px, 60vh);
+  transform: translate(-50%, -50%);
+  background: radial-gradient(
+    ellipse at center,
+    rgba(159, 18, 57, 0.22) 0%,
+    rgba(159, 18, 57, 0.07) 42%,
+    transparent 74%
+  );
+  pointer-events: none;
+  z-index: 0;
+  will-change: transform, opacity;
+}
+
+.creed-grid-lines {
+  position: absolute;
+  inset: 0;
+  background-image:
+    linear-gradient(rgba(255, 255, 255, 0.028) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255, 255, 255, 0.028) 1px, transparent 1px);
+  background-size: 72px 72px;
+  mask-image: radial-gradient(ellipse at center, rgba(0, 0, 0, 0.85) 20%, transparent 78%);
+  -webkit-mask-image: radial-gradient(ellipse at center, rgba(0, 0, 0, 0.85) 20%, transparent 78%);
+  pointer-events: none;
+  z-index: 0;
+  will-change: opacity;
+}
+
+.creed-watermark-layer {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 5.5rem 0 2.5rem;
+  pointer-events: none;
+  overflow: hidden;
+  z-index: 1;
+  will-change: opacity;
+}
+
+.creed-watermark-track {
+  white-space: nowrap;
+  will-change: transform;
+
+  span {
+    display: inline-block;
+    font-family: $font-serif;
+    font-style: italic;
+    font-size: clamp(3.1rem, 8.5vw, 7.6rem);
+    line-height: 1;
+    letter-spacing: -0.02em;
+    color: rgba(248, 250, 252, 0.038);
+    user-select: none;
+  }
+
+  &.track-bottom span {
+    font-size: clamp(2.4rem, 6.2vw, 5.4rem);
+  }
+}
+
+.creed-bottom-progress {
+  position: relative;
+  z-index: 3;
+  display: flex;
+  justify-content: center;
+  flex-shrink: 0;
+  will-change: opacity;
+
+  .creed-progress-track {
+    width: 96px;
+    height: 2px;
+    background: rgba(255, 255, 255, 0.12);
+    border-radius: 9999px;
+    overflow: hidden;
+
+    @media (max-width: 640px) {
+      width: 72px;
+    }
+  }
+
+  .creed-progress-fill {
+    width: 100%;
+    height: 100%;
+    background: linear-gradient(90deg, $crimson 0%, $crimson-soft 100%);
+    transform-origin: 0% 50%;
+    will-change: transform;
+  }
+}
+
+.creed-stage-center {
+  position: relative;
+  z-index: 3;
+  flex: 1;
+  min-height: 360px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+
+  @media (max-width: 640px) {
+    min-height: 300px;
+  }
+}
+
+.creed-act {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 0 0.75rem;
+  will-change: transform, opacity;
+}
+
+.creed-act-motto {
+  pointer-events: none;
+}
+
+.creed-act-kicker {
+  display: inline-block;
+  font-family: $font-mono;
+  font-size: 0.74rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.14em;
+  color: $crimson-soft;
+  margin-bottom: 1.15rem;
+
+  @media (max-width: 640px) {
+    font-size: 0.68rem;
+    margin-bottom: 0.85rem;
+  }
+}
+
+.creed-motto-latin {
+  margin: 0;
+  font-family: $font-serif;
+  font-style: italic;
+  font-weight: 400;
+  font-size: clamp(2.55rem, 8.2vw, 7.2rem);
+  line-height: 1.04;
+  letter-spacing: -0.02em;
+  color: #FFFFFF;
+  background: none;
+  -webkit-text-fill-color: currentColor;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  column-gap: 0.24em;
+  row-gap: 0.08em;
+
+  .creed-word-mask {
+    display: inline-block;
+    overflow: hidden;
+    padding: 0.06em 0.08em 0.12em;
+    margin: -0.06em -0.04em;
+  }
+
+  .creed-motto-word {
+    display: inline-block;
+    will-change: transform, opacity;
+
+    &.is-accent {
+      color: $crimson-soft;
+      -webkit-text-fill-color: $crimson-soft;
+    }
+  }
+
+  .is-accent {
+    color: $crimson-soft;
+    -webkit-text-fill-color: $crimson-soft;
+  }
+}
+
+.creed-motto-rule {
+  width: min(140px, 34vw);
+  height: 1.5px;
+  margin: 1.45rem auto 1.25rem;
+  background: linear-gradient(90deg, transparent 0%, $crimson-soft 50%, transparent 100%);
+  transform-origin: center center;
+  will-change: transform;
+
+  @media (max-width: 640px) {
+    margin: 1.1rem auto 0.95rem;
+  }
+}
+
+.creed-motto-translation {
+  margin: 0;
+  font-family: $font-sans;
+  font-size: clamp(0.95rem, 2.2vw, 1.45rem);
+  font-weight: 500;
+  text-transform: uppercase;
+  color: #E2E8F0;
+  line-height: 1.4;
+  will-change: transform, opacity;
+}
+
+.creed-tagline-stack {
+  margin: 0;
+  padding: 0;
+  max-width: 960px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.32rem;
+
+  @media (max-width: 640px) {
+    gap: 0.24rem;
+  }
+}
+
+.creed-tagline-line {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  column-gap: 0.28em;
+  row-gap: 0.08em;
+  font-family: $font-sans;
+  font-size: clamp(1.75rem, 4.7vw, 4.15rem);
+  font-weight: 700;
+  line-height: 1.12;
+  letter-spacing: -0.032em;
+  color: #FFFFFF;
+  will-change: transform;
+
+  &.is-final-line {
+    margin-top: 0.15rem;
+  }
+
+  .creed-word {
+    display: inline-block;
+    will-change: transform, opacity;
+
+    &.serif-accent {
+      font-size: 1.12em;
+      font-weight: 400;
+      padding-right: 0.04em;
+    }
+
+    &.is-accent {
+      color: $crimson-soft;
+    }
+  }
+}
+
+// Reduced-motion static layout
+.section-creed-static {
+  padding: 4.5rem 0;
+  border-bottom: 1px solid $ink-border;
+  background: radial-gradient(
+    ellipse at 50% 45%,
+    rgba(159, 18, 57, 0.14) 0%,
+    rgba(11, 17, 32, 0.98) 70%
+  );
+
+  .creed-static-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 2.5rem;
+    align-items: center;
+
+    @media (max-width: 820px) {
+      grid-template-columns: 1fr;
+      gap: 2.25rem;
+    }
+  }
+
+  .creed-static-block {
+    text-align: center;
+  }
+
+  .creed-motto-latin {
+    font-size: clamp(2.2rem, 5vw, 3.8rem);
+  }
+
+  .creed-motto-translation {
+    font-size: 0.98rem;
+    letter-spacing: 0.12em;
+  }
+
+  .creed-tagline-static-quote {
+    margin: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+    font-family: $font-sans;
+    font-size: clamp(1.5rem, 3.2vw, 2.35rem);
+    font-weight: 700;
+    line-height: 1.16;
+    letter-spacing: -0.025em;
+    color: #FFFFFF;
+
+    .serif-accent {
+      font-size: 1.1em;
     }
   }
 }
@@ -2222,6 +2559,38 @@ $font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
     font-size: 0.82rem;
     line-height: 1.6;
     color: $text-muted;
+  }
+
+  .footer-creed-quote {
+    margin: 1rem 0 0;
+    padding: 0.55rem 0 0.55rem 0.85rem;
+    border-left: 2px solid rgba(253, 164, 175, 0.45);
+    max-width: 42ch;
+
+    p {
+      margin: 0;
+      line-height: 1.5;
+    }
+
+    .footer-motto {
+      font-size: 0.78rem;
+      color: #E2E8F0;
+      font-weight: 600;
+      margin-bottom: 0.22rem;
+
+      em {
+        font-family: $font-serif;
+        font-style: italic;
+        font-weight: 400;
+        font-size: 0.98rem;
+        color: $crimson-soft;
+      }
+    }
+
+    .footer-tagline {
+      font-size: 0.74rem;
+      color: $text-muted;
+    }
   }
 }
 
